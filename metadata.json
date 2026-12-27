@@ -1,0 +1,6 @@
+{
+  "name": "معدن‌یار",
+  "description": "اپلیکیشن آفلاین مدیریت عملیات روزانه معدن، ماشین‌آلات، حفاری و گمانه، سوخت، حضور و غیاب، پیمانکاران و خروجی PDF و Excel فارسی راست‌چین.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

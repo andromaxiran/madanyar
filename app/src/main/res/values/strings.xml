@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">معدن‌یار</string>
+    <string name="app_full_title">معدن‌یار | گزارشگر عملیات معدن</string>
+    <string name="nav_dashboard">داشبورد</string>
+    <string name="nav_operations">عملیات</string>
+    <string name="nav_reports">گزارش و خروجی</string>
+    <string name="nav_analytics">تحلیل</string>
+    <string name="nav_management">مدیریت</string>
+    <string name="action_save">ذخیره</string>
+    <string name="action_cancel">انصراف</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_edit">ویرایش</string>
+    <string name="action_add">افزودن</string>
+    <string name="action_close">بستن</string>
+    <string name="action_search">جستجو</string>
+    <string name="action_share">اشتراک‌گذاری</string>
+    <string name="action_print">چاپ گزارش</string>
+    <string name="action_load_sample">افزودن داده آزمایشی</string>
+    <string name="action_clear_all">پاک کردن داده‌ها</string>
+    <string name="action_copy_yesterday">کپی گزارش روز قبل</string>
+    <string name="action_export_pdf">تولید PDF فارسی</string>
+    <string name="action_export_excel">تولید Excel (۱۰ شیت)</string>
+    <string name="action_open_map">باز کردن در نقشه گوشی</string>
+    <string name="action_unlock_biometric">بازگشایی با اثر انگشت</string>
+    <string name="desc_app_logo">لوگوی معدن‌یار</string>
+    <string name="desc_hero_banner">تصویر نمای معدن</string>
+    <string name="desc_lock">قفل امنیتی</string>
+    <string name="desc_pick_date">انتخاب تاریخ شمسی</string>
+    <string name="desc_prev_day">روز قبل</string>
+    <string name="desc_next_day">روز بعد</string>
+</resources>
