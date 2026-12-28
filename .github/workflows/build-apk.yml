@@ -52,6 +52,7 @@ jobs:
         if: ${{ env.KEYSTORE_BASE64 == '' || env.STORE_PASSWORD == '' || env.KEY_PASSWORD == '' }}
         run: echo 'Release APK skipped. Configure GitHub Actions secrets KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD (key alias must be upload).'
       - name: Upload debug APK
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: MadanYar-debug-APK
