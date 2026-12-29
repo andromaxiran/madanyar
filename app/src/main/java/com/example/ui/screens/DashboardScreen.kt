@@ -33,6 +33,7 @@ import com.example.data.model.MineEntity
 import com.example.ui.components.*
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
+import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 import com.example.util.toPersianDigits
 
@@ -72,7 +73,9 @@ fun DashboardScreen(
     }
 
     val activeMachinesCount = dayMachines.map { it.machineCode }.distinct().size
-    val totalWorkHours = dayMachines.sumOf { it.workingHours }
+    val totalWorkMinutes = TimeUtils.sumHoursToMinutes(dayMachines) { it.workingHours }
+    val totalDownMinutes = TimeUtils.sumHoursToMinutes(dayMachines) { it.downtimeHours }
+    val totalWorkHours = TimeUtils.minutesToHours(totalWorkMinutes)
     val totalDrilling = dayBoreholes.sumOf { it.dailyDrilledMeters }
     val totalVolume = dayMachines.sumOf { it.outputCubicMeters } + dayBlasting.sumOf { it.brokenVolumeM3 }
     val totalFuel = dayFuel.sumOf { it.consumedLiters }.takeIf { it > 0 } ?: dayMachines.sumOf { it.fuelConsumedLiters }
@@ -296,8 +299,8 @@ fun DashboardScreen(
                     )
                     KpiMetricCard(
                         title = "مجموع کارکرد ماشین",
-                        value = "${formatDecimal(totalWorkHours, 1, pDigits)} ساعت",
-                        subtitle = "توقف: ${formatDecimal(dayMachines.sumOf { it.downtimeHours }, 1, pDigits)} ساعت",
+                        value = "${TimeUtils.formatDurationHHMM(totalWorkMinutes, pDigits)} ساعت",
+                        subtitle = "توقف: ${TimeUtils.formatDurationHHMM(totalDownMinutes, pDigits)}",
                         icon = Icons.Default.Schedule,
                         tint = OrangeAccent,
                         tintBg = OrangeSoft,

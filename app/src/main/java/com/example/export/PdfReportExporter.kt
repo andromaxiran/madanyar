@@ -20,11 +20,15 @@ import com.example.R
 import com.example.data.model.*
 import com.example.data.repository.DatabaseSnapshot
 import com.example.util.FileHelper
+import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 import com.example.util.toPersianDigits
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Generates official A4 multi-page Persian RTL PDF daily reports using native Android PdfDocument
@@ -200,11 +204,16 @@ object PdfReportExporter {
         val accentStripe = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ORANGE }
         canvas.drawRect(MARGIN, y + 72f, PAGE_W - MARGIN, y + 76f, accentStripe)
 
-        // Mine Logo (right side)
-        val logoBitmap = BitmapFactory.decodeResource(context.resources, R.drawable.madanyar_icon_fg)
+        // Mine Logo (right side) — scaled down to crisp print resolution in RGB_565 to keep PDF tiny
+        val logoBitmap = decodeForPdf(
+            loader = { opts -> BitmapFactory.decodeResource(context.resources, R.drawable.madanyar_icon_fg, opts) },
+            maxWidth = 112,
+            maxHeight = 112,
+            useRgb565 = true
+        )
         if (logoBitmap != null) {
             val logoRect = RectF(PAGE_W - MARGIN - 66f, y + 9f, PAGE_W - MARGIN - 10f, y + 65f)
-            canvas.drawBitmap(logoBitmap, null, logoRect, null)
+            drawBitmapCenterCrop(canvas, logoBitmap, logoRect)
             logoBitmap.recycle()
         }
 
@@ -226,7 +235,7 @@ object PdfReportExporter {
         y += 88f
 
         // === KPI CARDS ===
-        val totalHours = mLogs.sumOf { it.workingHours }
+        val totalWorkMin = TimeUtils.sumHoursToMinutes(mLogs) { it.workingHours }
         val totalVol = mLogs.sumOf { it.outputCubicMeters }
         val totalDrill = boreholes.sumOf { it.dailyDrilledMeters }
         val totalFuel = fuel.sumOf { it.consumedLiters }.takeIf { it > 0 } ?: mLogs.sumOf { it.fuelConsumedLiters }
@@ -236,7 +245,7 @@ object PdfReportExporter {
 
         val kpis = listOf(
             "ماشین‌آلات فعال" to "${activeMachines.toPersianDigits()} دستگاه",
-            "کارکرد مفید" to "${formatDecimal(totalHours)} ساعت",
+            "کارکرد مفید" to "${TimeUtils.formatDurationHHMM(totalWorkMin)} ساعت",
             "متراژ حفاری" to "${formatDecimal(totalDrill)} متر",
             "حجم عملیات" to "${formatDecimal(totalVol, 0)} m³",
             "مصرف سوخت" to "${formatDecimal(totalFuel, 0)} لیتر",
@@ -261,22 +270,23 @@ object PdfReportExporter {
 
         // === SUMMARY BAR CHART ===
         if (mLogs.isNotEmpty()) {
-            val grouped = mLogs.groupBy { it.machineCode }.mapValues { (_, list) -> list.sumOf { it.workingHours } }
+            val grouped = mLogs.groupBy { it.machineCode }
+                .mapValues { (_, list) -> TimeUtils.sumHoursToMinutes(list) { it.workingHours } }
                 .entries.sortedByDescending { it.value }.take(6)
-            val maxVal = (grouped.maxOfOrNull { it.value } ?: 1.0).coerceAtLeast(1.0)
-            drawSectionTitle("نمودار ساعات کارکرد ماشین‌آلات فعال")
+            val maxVal = (grouped.maxOfOrNull { it.value } ?: 1).coerceAtLeast(1)
+            drawSectionTitle("نمودار ساعات کارکرد ماشین‌آلات فعال (ساعت:دقیقه)")
             ensureSpace(grouped.size * 18f + 12f)
-            grouped.forEach { (code, hrs) ->
+            grouped.forEach { (code, mins) ->
                 val labelW = 60f
                 val valW = 55f
                 val barMaxW = CONTENT_W - labelW - valW - 16f
-                val barW = ((hrs / maxVal) * barMaxW).toFloat().coerceAtLeast(2f)
+                val barW = ((mins.toFloat() / maxVal.toFloat()) * barMaxW).coerceAtLeast(2f)
                 drawRtlText(code, PAGE_W - MARGIN - labelW, y + 2f, labelW, paintText(8f, NAVY, true), Layout.Alignment.ALIGN_CENTER)
                 val bgRect = RectF(MARGIN + valW + 8f, y + 3f, PAGE_W - MARGIN - labelW - 8f, y + 13f)
                 canvas.drawRoundRect(bgRect, 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ROW_ALT })
                 val barRect = RectF(PAGE_W - MARGIN - labelW - 8f - barW, y + 3f, PAGE_W - MARGIN - labelW - 8f, y + 13f)
                 canvas.drawRoundRect(barRect, 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ORANGE })
-                drawRtlText("${formatDecimal(hrs)} س", MARGIN, y + 2f, valW, paintText(7.5f, SLATE), Layout.Alignment.ALIGN_CENTER)
+                drawRtlText(TimeUtils.formatDurationHHMM(mins), MARGIN, y + 2f, valW, paintText(7.5f, SLATE), Layout.Alignment.ALIGN_CENTER)
                 y += 17f
             }
             y += 8f
@@ -286,11 +296,11 @@ object PdfReportExporter {
         drawSectionTitle("عملکرد ماشین‌آلات و تجهیزات")
         drawTable(
             headers = listOf("کد", "نام دستگاه", "نوع", "پیمانکار", "کارکرد", "توقف", "متراژ", "حجم m³", "سوخت"),
-            weights = listOf(0.8f, 1.8f, 1.2f, 1.6f, 0.8f, 0.7f, 0.8f, 0.9f, 0.8f),
+            weights = listOf(0.8f, 1.8f, 1.2f, 1.6f, 0.85f, 0.75f, 0.8f, 0.85f, 0.8f),
             rows = mLogs.map {
                 listOf(
                     it.machineCode, it.equipmentName, EquipmentType.fromName(it.equipmentType).label,
-                    it.contractorName, formatDecimal(it.workingHours), formatDecimal(it.downtimeHours),
+                    it.contractorName, TimeUtils.formatHoursAsDuration(it.workingHours), TimeUtils.formatHoursAsDuration(it.downtimeHours),
                     formatDecimal(it.outputMeters, 0), formatDecimal(it.outputCubicMeters, 0), formatDecimal(it.fuelConsumedLiters, 0)
                 )
             }
@@ -357,7 +367,8 @@ object PdfReportExporter {
                 weights = listOf(1.8f, 1.2f, 1.8f, 0.9f, 0.9f),
                 rows = contractors.map { c ->
                     val cm = mLogs.filter { it.contractorName == c.companyName }
-                    listOf(c.companyName, c.managerName, c.activityType, formatDecimal(cm.sumOf { it.workingHours }), formatDecimal(cm.sumOf { it.outputCubicMeters }, 0))
+                    val cWorkMin = TimeUtils.sumHoursToMinutes(cm) { it.workingHours }
+                    listOf(c.companyName, c.managerName, c.activityType, TimeUtils.formatDurationHHMM(cWorkMin), formatDecimal(cm.sumOf { it.outputCubicMeters }, 0))
                 }
             )
         }
@@ -393,11 +404,17 @@ object PdfReportExporter {
             allPhotos.chunked(2).forEach { pair ->
                 ensureSpace(thumbH + 12f)
                 pair.forEachIndexed { i, path ->
-                    val bmp = BitmapFactory.decodeFile(path)
+                    val bmp = decodeForPdf(
+                        loader = { opts -> BitmapFactory.decodeFile(path, opts) },
+                        maxWidth = 380,
+                        maxHeight = 190,
+                        useRgb565 = true
+                    )
                     if (bmp != null) {
                         val left = PAGE_W - MARGIN - thumbW * (i + 1) - (i * 12f)
-                        canvas.drawBitmap(bmp, null, RectF(left, y, left + thumbW, y + thumbH), null)
-                        canvas.drawRect(left, y, left + thumbW, y + thumbH, Paint().apply { color = BORDER; style = Paint.Style.STROKE })
+                        val rect = RectF(left, y, left + thumbW, y + thumbH)
+                        drawBitmapCenterCrop(canvas, bmp, rect)
+                        canvas.drawRect(rect, Paint().apply { color = BORDER; style = Paint.Style.STROKE })
                         bmp.recycle()
                     }
                 }
@@ -423,10 +440,22 @@ object PdfReportExporter {
 
         val sigPath = report?.signaturePath ?: ""
         if (sigPath.isNotBlank() && File(sigPath).exists()) {
-            val sigBmp = BitmapFactory.decodeFile(sigPath)
-            if (sigBmp != null) {
-                canvas.drawBitmap(sigBmp, null, RectF(MARGIN + 36f, sigBoxTop + 26f, MARGIN + CONTENT_W / 2f - 36f, sigBoxTop + 74f), null)
-                sigBmp.recycle()
+            val sigRaw = decodeForPdf(
+                loader = { opts -> BitmapFactory.decodeFile(sigPath, opts) },
+                maxWidth = 260,
+                maxHeight = 68,
+                useRgb565 = false
+            )
+            if (sigRaw != null) {
+                val flatSig = flattenOnBackground(sigRaw, ROW_ALT)
+                sigRaw.recycle()
+                canvas.drawBitmap(
+                    flatSig,
+                    null,
+                    fitRect(flatSig.width, flatSig.height, RectF(MARGIN + 36f, sigBoxTop + 26f, MARGIN + CONTENT_W / 2f - 36f, sigBoxTop + 74f)),
+                    Paint(Paint.FILTER_BITMAP_FLAG)
+                )
+                flatSig.recycle()
             }
         } else {
             val lineP = Paint().apply { color = SLATE; strokeWidth = 0.8f; pathEffect = DashPathEffect(floatArrayOf(4f, 4f), 0f) }
@@ -442,13 +471,78 @@ object PdfReportExporter {
         doc.finishPage(page)
 
         val cleanDate = dateJalali.replace("/", "-")
-        val outFile = File(FileHelper.exportsDir(context), "MadanYar_DailyReport_$cleanDate.pdf")
+        val stamp = SimpleDateFormat("HHmmss_SSS", Locale.US).format(Date())
+        val outFile = File(FileHelper.exportsDir(context), "MadanYar_DailyReport_${cleanDate}_$stamp.pdf")
         try {
             FileOutputStream(outFile).use { doc.writeTo(it) }
         } finally {
             runCatching { doc.close() }
         }
         return outFile
+    }
+
+    private fun decodeForPdf(
+        loader: (BitmapFactory.Options) -> Bitmap?,
+        maxWidth: Int,
+        maxHeight: Int,
+        useRgb565: Boolean
+    ): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        loader(bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxWidth && bounds.outHeight / (sample * 2) >= maxHeight) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = if (useRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        }
+        val decoded = loader(opts) ?: return null
+        val scale = minOf(
+            maxWidth.toFloat() / decoded.width.toFloat(),
+            maxHeight.toFloat() / decoded.height.toFloat(),
+            1f
+        )
+        if (scale >= 0.99f) return decoded
+        val tw = (decoded.width * scale).toInt().coerceAtLeast(1)
+        val th = (decoded.height * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, tw, th, true)
+        if (scaled != decoded) decoded.recycle()
+        return scaled
+    }
+
+    private fun flattenOnBackground(src: Bitmap, bgColor: Int): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.RGB_565)
+        val c = Canvas(out)
+        c.drawColor(bgColor)
+        c.drawBitmap(src, 0f, 0f, null)
+        return out
+    }
+
+    private fun drawBitmapCenterCrop(canvas: Canvas, bmp: Bitmap, dst: RectF) {
+        val dstRatio = dst.width() / dst.height().coerceAtLeast(1f)
+        val srcRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+        val srcRect = if (srcRatio > dstRatio) {
+            val cropW = (bmp.height * dstRatio).toInt().coerceAtMost(bmp.width)
+            val left = (bmp.width - cropW) / 2
+            Rect(left, 0, left + cropW, bmp.height)
+        } else {
+            val cropH = (bmp.width / dstRatio).toInt().coerceAtMost(bmp.height)
+            val top = (bmp.height - cropH) / 2
+            Rect(0, top, bmp.width, top + cropH)
+        }
+        canvas.drawBitmap(bmp, srcRect, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+
+    private fun fitRect(srcW: Int, srcH: Int, bounds: RectF): RectF {
+        if (srcW <= 0 || srcH <= 0) return bounds
+        val scale = minOf(bounds.width() / srcW.toFloat(), bounds.height() / srcH.toFloat())
+        val dw = srcW * scale
+        val dh = srcH * scale
+        val left = bounds.centerX() - dw / 2f
+        val top = bounds.centerY() - dh / 2f
+        return RectF(left, top, left + dw, top + dh)
     }
 
     fun printPdfFile(context: Context, pdfFile: File, jobName: String) {

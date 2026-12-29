@@ -225,8 +225,8 @@ class MainActivity : FragmentActivity() {
                                         onPickDate = { showDatePicker = true },
                                         onSaveReport = viewModel::saveDailyReport,
                                         onCopyYesterday = viewModel::copyPreviousDay,
-                                        onGeneratePdf = viewModel::generatePdfReport,
-                                        onGenerateExcel = viewModel::generateExcelWorkbook,
+                                        onGeneratePdf = { report, onReady -> viewModel.generatePdfReport(report, onReady) },
+                                        onGenerateExcel = { report, onReady -> viewModel.generateExcelWorkbook(report, onReady) },
                                         onShareFile = viewModel::shareFile
                                     )
                                 }

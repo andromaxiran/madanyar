@@ -28,8 +28,10 @@ import com.example.ui.components.*
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
 import com.example.util.FileHelper
+import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 import com.example.util.parseLocalizedDouble
+import com.example.util.toEnglishDigits
 import com.example.util.toPersianDigits
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,17 +139,31 @@ fun MachinesScreen(
             }
 
             // Summary strip
+            val totalWorkMin = TimeUtils.sumHoursToMinutes(filtered) { it.workingHours }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MiniStatPill("کارکرد", "${formatDecimal(filtered.sumOf { it.workingHours }, 1, p)} س", NavyPrimary, Modifier.weight(1f))
+                MiniStatPill("کارکرد", TimeUtils.formatDurationHHMM(totalWorkMin, p), NavyPrimary, Modifier.weight(1f))
                 MiniStatPill("متراژ", "${formatDecimal(filtered.sumOf { it.outputMeters }, 0, p)} م", StatusBlue, Modifier.weight(1f))
                 MiniStatPill("حجم", "${formatDecimal(filtered.sumOf { it.outputCubicMeters }, 0, p)} m³", OrangeAccent, Modifier.weight(1f))
                 MiniStatPill("سوخت", "${formatDecimal(filtered.sumOf { it.fuelConsumedLiters }, 0, p)} ل", StatusAmber, Modifier.weight(1f))
             }
+            val monthWorkMin = TimeUtils.sumHoursToMinutes(
+                state.machineLogs.filter {
+                    (activeMineId == 0L || it.mineId == activeMineId) &&
+                        it.dateJalali.startsWith(state.selectedDate.toYearMonthKey())
+                }
+            ) { it.workingHours }
+            val monthLabel = state.selectedDate.toYearMonthKey().let { if (p) it.toPersianDigits() else it }
+            Text(
+                text = "جمع کارکرد فیلترشده: ${TimeUtils.formatDurationVerbose(totalWorkMin, p)}  •  مجموع ماه ($monthLabel): ${TimeUtils.formatDurationHHMM(monthWorkMin, p)} (${TimeUtils.formatDurationVerbose(monthWorkMin, p)})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp)
+            )
 
             if (filtered.isEmpty()) {
                 Box(Modifier.padding(16.dp)) {
@@ -207,8 +223,8 @@ fun MachinesScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    MetricMini("کارکرد", "${formatDecimal(log.workingHours, 1, p)} س")
-                                    MetricMini("توقف", "${formatDecimal(log.downtimeHours, 1, p)} س")
+                                    MetricMini("کارکرد", TimeUtils.formatHoursAsDuration(log.workingHours, p))
+                                    MetricMini("توقف", TimeUtils.formatHoursAsDuration(log.downtimeHours, p))
                                     MetricMini("متراژ", "${formatDecimal(log.outputMeters, 1, p)} م")
                                     MetricMini("حجم", "${formatDecimal(log.outputCubicMeters, 0, p)} m³")
                                     MetricMini("سوخت", "${formatDecimal(log.fuelConsumedLiters, 0, p)} ل")
@@ -270,8 +286,12 @@ private fun MachineLogEditorDialog(
     var shift by remember { mutableStateOf(ShiftType.fromName(initial?.shift ?: ShiftType.MORNING.name)) }
     var startTime by remember { mutableStateOf(initial?.startTime ?: "07:00") }
     var endTime by remember { mutableStateOf(initial?.endTime ?: "16:00") }
-    var workingHours by remember { mutableStateOf(initial?.workingHours?.takeIf { it > 0 }?.toString() ?: "") }
-    var downtimeHours by remember { mutableStateOf(initial?.downtimeHours?.takeIf { it > 0 }?.toString() ?: "") }
+    val initWorkSplit = remember(initial) { TimeUtils.splitMinutes(TimeUtils.hoursToMinutes(initial?.workingHours ?: 0.0)) }
+    val initDownSplit = remember(initial) { TimeUtils.splitMinutes(TimeUtils.hoursToMinutes(initial?.downtimeHours ?: 0.0)) }
+    var workHoursText by remember { mutableStateOf(if (initWorkSplit.first > 0 || initWorkSplit.second > 0) initWorkSplit.first.toString() else "") }
+    var workMinutesText by remember { mutableStateOf(if (initWorkSplit.second > 0) initWorkSplit.second.toString() else "") }
+    var downHoursText by remember { mutableStateOf(if (initDownSplit.first > 0 || initDownSplit.second > 0) initDownSplit.first.toString() else "") }
+    var downMinutesText by remember { mutableStateOf(if (initDownSplit.second > 0) initDownSplit.second.toString() else "") }
     var downtimeReason by remember { mutableStateOf(initial?.downtimeReason ?: "") }
     var outputMeters by remember { mutableStateOf(initial?.outputMeters?.takeIf { it > 0 }?.toString() ?: "") }
     var outputCubicMeters by remember { mutableStateOf(initial?.outputCubicMeters?.takeIf { it > 0 }?.toString() ?: "") }
@@ -366,15 +386,48 @@ private fun MachineLogEditorDialog(
                     options = ShiftType.entries.map { it.label },
                     onSelected = { lbl -> shift = ShiftType.entries.first { it.label == lbl } }
                 )
+                val p = state.preferences.persianDigits
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = startTime, onValueChange = { startTime = it }, label = { Text("شروع") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                    OutlinedTextField(value = endTime, onValueChange = { endTime = it }, label = { Text("پایان") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                    OutlinedTextField(value = workingHours, onValueChange = { workingHours = it }, label = { Text("کارکرد (س)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1.1f), shape = RoundedCornerShape(12.dp))
+                    OutlinedTextField(value = startTime, onValueChange = { startTime = it }, label = { Text("شروع (ساعت:دقیقه)") }, placeholder = { Text("07:00") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+                    OutlinedTextField(value = endTime, onValueChange = { endTime = it }, label = { Text("پایان (ساعت:دقیقه)") }, placeholder = { Text("16:30") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = downtimeHours, onValueChange = { downtimeHours = it }, label = { Text("توقف (س)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                    OutlinedTextField(value = downtimeReason, onValueChange = { downtimeReason = it }, label = { Text("علت توقف") }, singleLine = true, modifier = Modifier.weight(1.6f), shape = RoundedCornerShape(12.dp))
-                }
+                DurationInputRow(
+                    label = "کارکرد مفید (هر ساعت = ۶۰ دقیقه)",
+                    hoursText = workHoursText,
+                    minutesText = workMinutesText,
+                    onHoursChange = { workHoursText = it },
+                    onMinutesChange = { workMinutesText = it },
+                    persianDigits = p,
+                    trailingAction = {
+                        TextButton(
+                            onClick = {
+                                val span = TimeUtils.diffStartEndMinutes(startTime, endTime)
+                                if (span != null) {
+                                    val downM = TimeUtils.toTotalMinutes(
+                                        downHoursText.toEnglishDigits().toIntOrNull() ?: 0,
+                                        (downMinutesText.toEnglishDigits().toIntOrNull() ?: 0).coerceIn(0, 59)
+                                    )
+                                    val net = (span - downM).coerceAtLeast(0)
+                                    val (nh, nm) = TimeUtils.splitMinutes(net)
+                                    workHoursText = nh.toString()
+                                    workMinutesText = nm.toString().padStart(2, '0')
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("محاسبه از شروع/پایان", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                )
+                DurationInputRow(
+                    label = "مدت توقف",
+                    hoursText = downHoursText,
+                    minutesText = downMinutesText,
+                    onHoursChange = { downHoursText = it },
+                    onMinutesChange = { downMinutesText = it },
+                    persianDigits = p
+                )
+                OutlinedTextField(value = downtimeReason, onValueChange = { downtimeReason = it }, label = { Text("علت توقف") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = outputMeters, onValueChange = { outputMeters = it }, label = { Text("متر طول / حفاری") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                     OutlinedTextField(value = outputCubicMeters, onValueChange = { outputCubicMeters = it }, label = { Text("حجم (مترمکعب)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
@@ -405,8 +458,18 @@ private fun MachineLogEditorDialog(
                                     shift = shift.name,
                                     startTime = startTime.trim(),
                                     endTime = endTime.trim(),
-                                    workingHours = workingHours.parseLocalizedDouble(),
-                                    downtimeHours = downtimeHours.parseLocalizedDouble(),
+                                    workingHours = TimeUtils.minutesToHours(
+                                        TimeUtils.toTotalMinutes(
+                                            workHoursText.toEnglishDigits().toIntOrNull() ?: 0,
+                                            (workMinutesText.toEnglishDigits().toIntOrNull() ?: 0).coerceIn(0, 59)
+                                        )
+                                    ),
+                                    downtimeHours = TimeUtils.minutesToHours(
+                                        TimeUtils.toTotalMinutes(
+                                            downHoursText.toEnglishDigits().toIntOrNull() ?: 0,
+                                            (downMinutesText.toEnglishDigits().toIntOrNull() ?: 0).coerceIn(0, 59)
+                                        )
+                                    ),
                                     downtimeReason = downtimeReason.trim(),
                                     outputMeters = outputMeters.parseLocalizedDouble(),
                                     outputCubicMeters = outputCubicMeters.parseLocalizedDouble(),

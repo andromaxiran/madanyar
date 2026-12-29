@@ -481,7 +481,7 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Exporters ---
-    fun generatePdfReport(onReady: (File) -> Unit) = viewModelScope.launch {
+    fun generatePdfReport(reportToSave: DailyReportEntity? = null, onReady: (File) -> Unit) = viewModelScope.launch {
         val state = uiState.value
         if (state.activeMineId == 0L) {
             toast("ابتدا اطلاعات یک معدن را ثبت کنید یا داده آزمایشی بارگذاری کنید.")
@@ -492,6 +492,10 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
             val mimeType = "application/pdf"
             val result = withContext(Dispatchers.IO) {
                 val ctx = getApplication<Application>()
+                if (reportToSave != null) {
+                    val mineId = ensureMineId(reportToSave.mineId)
+                    repo.saveDailyReport(reportToSave.copy(mineId = mineId))
+                }
                 val snap = repo.getSnapshot()
                 val file = PdfReportExporter.generateDailyReportPdf(
                     context = ctx,
@@ -523,7 +527,7 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun generateExcelWorkbook(onReady: (File) -> Unit) = viewModelScope.launch {
+    fun generateExcelWorkbook(reportToSave: DailyReportEntity? = null, onReady: (File) -> Unit) = viewModelScope.launch {
         val state = uiState.value
         if (state.activeMineId == 0L) {
             toast("ابتدا اطلاعات یک معدن را ثبت کنید یا داده آزمایشی بارگذاری کنید.")
@@ -534,6 +538,10 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
             val mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             val result = withContext(Dispatchers.IO) {
                 val ctx = getApplication<Application>()
+                if (reportToSave != null) {
+                    val mineId = ensureMineId(reportToSave.mineId)
+                    repo.saveDailyReport(reportToSave.copy(mineId = mineId))
+                }
                 val snap = repo.getSnapshot()
                 val file = XlsxExporter.exportMineWorkbook(
                     context = ctx,

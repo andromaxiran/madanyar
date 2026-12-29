@@ -26,8 +26,10 @@ import com.example.data.model.FuelType
 import com.example.ui.components.*
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
+import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 import com.example.util.parseLocalizedDouble
+import com.example.util.toEnglishDigits
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +53,8 @@ fun FuelScreen(
     val monthLogs = logs.filter { it.dateJalali.startsWith(monthPrefix) }
     val dayConsumed = dayLogs.sumOf { it.consumedLiters }
     val monthConsumed = monthLogs.sumOf { it.consumedLiters }
-    val totalHours = logs.sumOf { it.workingHours }
+    val totalWorkMin = TimeUtils.sumHoursToMinutes(logs) { it.workingHours }
+    val totalHours = TimeUtils.minutesToHours(totalWorkMin)
     val totalVol = logs.sumOf { it.operationVolumeM3 }
     val avgLPerHr = if (totalHours > 0) logs.sumOf { it.consumedLiters } / totalHours else 0.0
     val avgLPerM3 = if (totalVol > 0) logs.sumOf { it.consumedLiters } / totalVol else 0.0
@@ -209,7 +212,9 @@ private fun FuelEditorDialog(
     var fuelType by remember { mutableStateOf(FuelType.fromName(initial?.fuelType ?: FuelType.DIESEL.name)) }
     var delivered by remember { mutableStateOf(initial?.deliveredLiters?.takeIf { it > 0 }?.toString() ?: "") }
     var consumed by remember { mutableStateOf(initial?.consumedLiters?.takeIf { it > 0 }?.toString() ?: "") }
-    var hours by remember { mutableStateOf(initial?.workingHours?.takeIf { it > 0 }?.toString() ?: "") }
+    val initSplit = remember(initial) { TimeUtils.splitMinutes(TimeUtils.hoursToMinutes(initial?.workingHours ?: 0.0)) }
+    var workHoursText by remember { mutableStateOf(if (initSplit.first > 0 || initSplit.second > 0) initSplit.first.toString() else "") }
+    var workMinutesText by remember { mutableStateOf(if (initSplit.second > 0) initSplit.second.toString() else "") }
     var km by remember { mutableStateOf(initial?.odometerKm?.takeIf { it > 0 }?.toString() ?: "") }
     var volume by remember { mutableStateOf(initial?.operationVolumeM3?.takeIf { it > 0 }?.toString() ?: "") }
     var balance by remember { mutableStateOf(initial?.tankBalanceLiters?.takeIf { it > 0 }?.toString() ?: "") }
@@ -247,10 +252,15 @@ private fun FuelEditorDialog(
                     OutlinedTextField(value = delivered, onValueChange = { delivered = it }, label = { Text("تحویلی (لیتر)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                     OutlinedTextField(value = consumed, onValueChange = { consumed = it }, label = { Text("مصرف‌شده (لیتر)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = hours, onValueChange = { hours = it }, label = { Text("ساعت کارکرد") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                    OutlinedTextField(value = volume, onValueChange = { volume = it }, label = { Text("حجم عملیات m³") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
-                }
+                DurationInputRow(
+                    label = "ساعت کارکرد (ساعت و دقیقه)",
+                    hoursText = workHoursText,
+                    minutesText = workMinutesText,
+                    onHoursChange = { workHoursText = it },
+                    onMinutesChange = { workMinutesText = it },
+                    persianDigits = state.preferences.persianDigits
+                )
+                OutlinedTextField(value = volume, onValueChange = { volume = it }, label = { Text("حجم عملیات m³") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = km, onValueChange = { km = it }, label = { Text("کیلومتر") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
                     OutlinedTextField(value = balance, onValueChange = { balance = it }, label = { Text("موجودی مخزن (ل)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
@@ -277,7 +287,12 @@ private fun FuelEditorDialog(
                                     fuelType = fuelType.name,
                                     deliveredLiters = delivered.parseLocalizedDouble(),
                                     consumedLiters = consumed.parseLocalizedDouble(),
-                                    workingHours = hours.parseLocalizedDouble(),
+                                    workingHours = TimeUtils.minutesToHours(
+                                        TimeUtils.toTotalMinutes(
+                                            workHoursText.toEnglishDigits().toIntOrNull() ?: 0,
+                                            (workMinutesText.toEnglishDigits().toIntOrNull() ?: 0).coerceIn(0, 59)
+                                        )
+                                    ),
                                     odometerKm = km.parseLocalizedDouble(),
                                     operationVolumeM3 = volume.parseLocalizedDouble(),
                                     tankBalanceLiters = balance.parseLocalizedDouble(),

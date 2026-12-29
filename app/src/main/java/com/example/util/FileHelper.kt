@@ -27,9 +27,9 @@ object FileHelper {
             val dest = File(mediaDir(context), "${prefix}_${UUID.randomUUID().toString().take(8)}.jpg")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val rawBitmap = BitmapFactory.decodeStream(input) ?: return null
-                val scaled = scaleBitmap(rawBitmap, 1280)
+                val scaled = scaleBitmap(rawBitmap, 1024)
                 FileOutputStream(dest).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
                 }
                 if (scaled != rawBitmap) scaled.recycle()
                 rawBitmap.recycle()
@@ -51,9 +51,9 @@ object FileHelper {
             if (!tempFile.exists() || tempFile.length() == 0L) return null
             val dest = File(mediaDir(context), "${prefix}_${UUID.randomUUID().toString().take(8)}.jpg")
             val raw = BitmapFactory.decodeFile(tempFile.absolutePath) ?: return null
-            val scaled = scaleBitmap(raw, 1280)
+            val scaled = scaleBitmap(raw, 1024)
             FileOutputStream(dest).use { out ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
             }
             if (scaled != raw) scaled.recycle()
             raw.recycle()
@@ -94,6 +94,7 @@ object FileHelper {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri(file.name, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val chooser = Intent.createChooser(intent, chooserTitle).apply {
@@ -111,8 +112,10 @@ object FileHelper {
             val uri = getShareUri(context, file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mimeType)
+                clipData = android.content.ClipData.newRawUri(file.name, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             context.startActivity(Intent.createChooser(intent, "باز کردن فایل").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

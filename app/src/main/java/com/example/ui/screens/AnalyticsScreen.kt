@@ -27,6 +27,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
 import com.example.util.PersianCalendar
+import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 
 private enum class AnalyticsRange(val label: String) {
@@ -70,8 +71,8 @@ fun AnalyticsScreen(state: MadanUiState) {
         state.attendanceLogs.filter { (activeMineId == 0L || it.mineId == activeMineId) && it.dateJalali in startKey..endKey }
     }
 
-    val totalWorkHrs = mLogs.sumOf { it.workingHours }
-    val totalDowntime = mLogs.sumOf { it.downtimeHours }
+    val totalWorkMin = TimeUtils.sumHoursToMinutes(mLogs) { it.workingHours }
+    val totalDownMin = TimeUtils.sumHoursToMinutes(mLogs) { it.downtimeHours }
     val totalDrill = boreholes.sumOf { it.dailyDrilledMeters }
     val totalVolume = mLogs.sumOf { it.outputCubicMeters } + blasting.sumOf { it.brokenVolumeM3 }
     val totalFuel = fuel.sumOf { it.consumedLiters }.takeIf { it > 0 } ?: mLogs.sumOf { it.fuelConsumedLiters }
@@ -80,7 +81,7 @@ fun AnalyticsScreen(state: MadanUiState) {
 
     val machineBars = remember(mLogs) {
         mLogs.groupBy { it.machineCode }
-            .map { (code, list) -> code to list.sumOf { it.workingHours } }
+            .map { (code, list) -> code to TimeUtils.sumHoursToMinutes(list) { it.workingHours }.toDouble() }
             .sortedByDescending { it.second }
             .take(7)
     }
@@ -91,7 +92,7 @@ fun AnalyticsScreen(state: MadanUiState) {
             .take(6)
     }
     val shiftBars = remember(mLogs) {
-        ShiftType.entries.map { sh -> sh.label to mLogs.filter { it.shift == sh.name }.sumOf { it.workingHours } }
+        ShiftType.entries.map { sh -> sh.label to TimeUtils.sumHoursToMinutes(mLogs.filter { it.shift == sh.name }) { it.workingHours }.toDouble() }
     }
 
     // Global search matches
@@ -100,7 +101,7 @@ fun AnalyticsScreen(state: MadanUiState) {
         if (q.isBlank()) emptyList()
         else buildList {
             state.machineLogs.filter { it.dateJalali.contains(q) || it.machineCode.contains(q, true) || it.contractorName.contains(q, true) }
-                .take(5).forEach { add("ماشین ${it.machineCode} • ${it.dateJalali} • ${it.contractorName} (${formatDecimal(it.workingHours, 1, p)} س)") }
+                .take(5).forEach { add("ماشین ${it.machineCode} • ${it.dateJalali} • ${it.contractorName} (${TimeUtils.formatHoursAsDuration(it.workingHours, p)})") }
             state.boreholes.filter { it.boreholeCode.contains(q, true) || it.dateJalali.contains(q) || it.contractorName.contains(q, true) }
                 .take(5).forEach { add("گمانه ${it.boreholeCode} • ${it.dateJalali} • عمق تجمعی ${formatDecimal(it.cumulativeMeters, 1, p)} م") }
             state.contractors.filter { it.companyName.contains(q, true) || it.managerName.contains(q, true) }
@@ -183,10 +184,15 @@ fun AnalyticsScreen(state: MadanUiState) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniStatPill("کارکرد مفید", "${formatDecimal(totalWorkHrs, 1, p)} س", NavyPrimary, Modifier.weight(1f))
-                    MiniStatPill("توقف ماشین", "${formatDecimal(totalDowntime, 1, p)} س", StatusRed, Modifier.weight(1f))
+                    MiniStatPill("کارکرد مفید", TimeUtils.formatDurationHHMM(totalWorkMin, p), NavyPrimary, Modifier.weight(1f))
+                    MiniStatPill("توقف ماشین", TimeUtils.formatDurationHHMM(totalDownMin, p), StatusRed, Modifier.weight(1f))
                     MiniStatPill("متراژ حفاری", "${formatDecimal(totalDrill, 1, p)} م", StatusBlue, Modifier.weight(1f))
                 }
+                Text(
+                    text = "جمع دقیق ${range.label}: ${TimeUtils.formatDurationVerbose(totalWorkMin, p)} (هر ساعت = ۶۰ دقیقه)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MiniStatPill("حجم عملیات", "${formatDecimal(totalVolume, 0, p)} m³", OrangeAccent, Modifier.weight(1f))
                     MiniStatPill("مصرف سوخت", "${formatDecimal(totalFuel, 0, p)} ل", StatusAmber, Modifier.weight(1f))
@@ -206,11 +212,12 @@ fun AnalyticsScreen(state: MadanUiState) {
         } else {
             item {
                 HorizontalBarChartCard(
-                    title = "مقایسه ساعات کارکرد ماشین‌آلات",
+                    title = "مقایسه ساعات کارکرد ماشین‌آلات (ساعت:دقیقه)",
                     unit = "ساعت",
                     items = machineBars,
                     barColor = OrangeAccent,
-                    persianDigits = p
+                    persianDigits = p,
+                    isDurationMinutes = true
                 )
             }
             if (contractorBars.isNotEmpty()) {
@@ -220,17 +227,19 @@ fun AnalyticsScreen(state: MadanUiState) {
                         unit = "m³",
                         items = contractorBars,
                         barColor = NavyPrimary,
-                        persianDigits = p
+                        persianDigits = p,
+                        isDurationMinutes = false
                     )
                 }
             }
             item {
                 HorizontalBarChartCard(
-                    title = "مقایسه کارکرد بر اساس شیفت کاری",
+                    title = "مقایسه کارکرد بر اساس شیفت کاری (ساعت:دقیقه)",
                     unit = "ساعت",
                     items = shiftBars,
                     barColor = StatusGreen,
-                    persianDigits = p
+                    persianDigits = p,
+                    isDurationMinutes = true
                 )
             }
         }
@@ -244,7 +253,8 @@ private fun HorizontalBarChartCard(
     unit: String,
     items: List<Pair<String, Double>>,
     barColor: Color,
-    persianDigits: Boolean
+    persianDigits: Boolean,
+    isDurationMinutes: Boolean = false
 ) {
     val maxVal = (items.maxOfOrNull { it.second } ?: 1.0).coerceAtLeast(1.0)
     Surface(
@@ -257,10 +267,15 @@ private fun HorizontalBarChartCard(
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             val trackColor = MaterialTheme.colorScheme.surfaceVariant
             items.forEach { (label, value) ->
+                val valueText = if (isDurationMinutes) {
+                    "${TimeUtils.formatDurationHHMM(value.toInt(), persianDigits)} ($unit)"
+                } else {
+                    "${formatDecimal(value, 1, persianDigits)} $unit"
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        Text("${formatDecimal(value, 1, persianDigits)} $unit", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = barColor)
+                        Text(valueText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = barColor)
                     }
                     Canvas(modifier = Modifier.fillMaxWidth().height(10.dp)) {
                         drawRoundRect(

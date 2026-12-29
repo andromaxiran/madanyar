@@ -33,6 +33,7 @@ import com.example.ui.state.ExportedReportInfo
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
 import com.example.util.FileHelper
+import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 import com.example.util.toPersianDigits
 import java.io.File
@@ -45,8 +46,8 @@ fun ReportsAndExportScreen(
     onPickDate: () -> Unit,
     onSaveReport: (DailyReportEntity) -> Unit,
     onCopyYesterday: () -> Unit,
-    onGeneratePdf: (onReady: (File) -> Unit) -> Unit,
-    onGenerateExcel: (onReady: (File) -> Unit) -> Unit,
+    onGeneratePdf: (DailyReportEntity, onReady: (File) -> Unit) -> Unit,
+    onGenerateExcel: (DailyReportEntity, onReady: (File) -> Unit) -> Unit,
     onShareFile: (File, String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -186,8 +187,7 @@ fun ReportsAndExportScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                onSaveReport(currentEntity())
-                                onGeneratePdf { file -> pendingDialogFile = file }
+                                onGeneratePdf(currentEntity()) { file -> pendingDialogFile = file }
                             },
                             enabled = !state.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = OrangeAccent),
@@ -199,8 +199,7 @@ fun ReportsAndExportScreen(
                         }
                         Button(
                             onClick = {
-                                onSaveReport(currentEntity())
-                                onGenerateExcel { file -> pendingDialogFile = file }
+                                onGenerateExcel(currentEntity()) { file -> pendingDialogFile = file }
                             },
                             enabled = !state.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
@@ -214,8 +213,7 @@ fun ReportsAndExportScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
-                                onSaveReport(currentEntity())
-                                onGeneratePdf { file -> PdfReportExporter.printPdfFile(context, file, "گزارش معدن $dateKey") }
+                                onGeneratePdf(currentEntity()) { file -> PdfReportExporter.printPdfFile(context, file, "گزارش معدن $dateKey") }
                             },
                             enabled = !state.isBusy,
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
@@ -262,7 +260,7 @@ fun ReportsAndExportScreen(
         // Auto summary chips
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MiniStatPill("ساعت ماشین", formatDecimal(dayMachines.sumOf { it.workingHours }, 1, p), NavyPrimary, Modifier.weight(1f))
+                MiniStatPill("ساعت ماشین", TimeUtils.formatDurationHHMM(TimeUtils.sumHoursToMinutes(dayMachines) { it.workingHours }, p), NavyPrimary, Modifier.weight(1f))
                 MiniStatPill("حفاری", "${formatDecimal(dayBoreholes.sumOf { it.dailyDrilledMeters }, 1, p)}م", StatusBlue, Modifier.weight(1f))
                 MiniStatPill("حجم سنگ/خاک", formatDecimal(dayMachines.sumOf { it.outputCubicMeters } + dayBlasting.sumOf { it.brokenVolumeM3 }, 0, p), OrangeAccent, Modifier.weight(1f))
                 MiniStatPill("سوخت", "${formatDecimal(dayFuel.sumOf { it.consumedLiters }, 0, p)}ل", StatusAmber, Modifier.weight(1f))

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -28,12 +29,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.util.FileHelper
 import com.example.util.JalaliDate
+import com.example.util.TimeUtils
+import com.example.util.toEnglishDigits
 import com.example.util.toPersianDigits
 import java.io.File
 
@@ -489,3 +493,94 @@ fun DeleteConfirmDialog(
         }
     )
 }
+
+/**
+ * Base-60 duration picker using separate Hour and Minute (0..59) inputs so supervisors never
+ * confuse decimal hours (e.g. 9.5 == 9:30) with clock notation (e.g. 9:30).
+ */
+@Composable
+fun DurationInputRow(
+    label: String,
+    hoursText: String,
+    minutesText: String,
+    onHoursChange: (String) -> Unit,
+    onMinutesChange: (String) -> Unit,
+    persianDigits: Boolean = true,
+    modifier: Modifier = Modifier,
+    trailingAction: (@Composable () -> Unit)? = null
+) {
+    val parsedH = hoursText.toEnglishDigits().filter { it.isDigit() }.toIntOrNull() ?: 0
+    val parsedM = minutesText.toEnglishDigits().filter { it.isDigit() }.toIntOrNull() ?: 0
+    val isMinuteOverflow = parsedM >= 60
+    val totalMin = TimeUtils.toTotalMinutes(parsedH, parsedM.coerceIn(0, 59))
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            trailingAction?.invoke()
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = hoursText,
+                onValueChange = { raw ->
+                    val digits = raw.toEnglishDigits().filter { it.isDigit() }.take(4)
+                    onHoursChange(digits)
+                },
+                label = { Text("ساعت") },
+                placeholder = { Text("0") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = ":",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = minutesText,
+                onValueChange = { raw ->
+                    val digits = raw.toEnglishDigits().filter { it.isDigit() }.take(2)
+                    val num = digits.toIntOrNull()
+                    if (digits.isEmpty() || (num != null && num in 0..59)) {
+                        onMinutesChange(digits)
+                    } else if (num != null && num >= 60) {
+                        onMinutesChange("59")
+                    }
+                },
+                label = { Text("دقیقه (۰-۵۹)") },
+                placeholder = { Text("00") },
+                isError = isMinuteOverflow,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Text(
+            text = if (isMinuteOverflow) {
+                "دقیقه باید بین ۰ تا ۵۹ باشد (هر ساعت ۶۰ دقیقه است)."
+            } else {
+                "معادل دقیق: ${TimeUtils.formatDurationHHMM(totalMin, persianDigits)} (${TimeUtils.formatDurationVerbose(totalMin, persianDigits)})"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isMinuteOverflow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+

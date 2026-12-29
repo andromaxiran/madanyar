@@ -5,8 +5,11 @@ import com.example.data.model.*
 import com.example.data.repository.DatabaseSnapshot
 import com.example.util.FileHelper
 import com.example.util.PersianCalendar
+import com.example.util.TimeUtils
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -20,6 +23,7 @@ object XlsxExporter {
     private sealed class XCell {
         data class Text(val value: String, val style: Int = 2) : XCell()
         data class Num(val value: Double, val style: Int = 3) : XCell()
+        data class Duration(val excelDays: Double, val style: Int = 11) : XCell()
         data class IntVal(val value: Int, val style: Int = 4) : XCell()
         data class Formula(val expr: String, val style: Int = 6) : XCell()
     }
@@ -68,7 +72,8 @@ object XlsxExporter {
         )
 
         val cleanDate = dateJalali.replace("/", "-")
-        val outFile = File(FileHelper.exportsDir(context), "MadanYar_Report_$cleanDate.xlsx")
+        val stamp = SimpleDateFormat("HHmmss_SSS", Locale.US).format(Date())
+        val outFile = File(FileHelper.exportsDir(context), "MadanYar_Report_${cleanDate}_$stamp.xlsx")
         ZipOutputStream(FileOutputStream(outFile)).use { zip ->
             writeZipEntry(zip, "[Content_Types].xml", buildContentTypes(sheets.size))
             writeZipEntry(zip, "_rels/.rels", buildRootRels())
@@ -87,9 +92,14 @@ object XlsxExporter {
         listOf(XCell.Text(text, style = 7)) + List((cols - 1).coerceAtLeast(0)) { XCell.Text("", style = 7) }
     private fun txt(v: String, alt: Boolean = false) = XCell.Text(v, style = if (alt) 8 else 2)
     private fun num(v: Double, alt: Boolean = false) = XCell.Num(v, style = if (alt) 9 else 3)
+    private fun durHours(hours: Double, alt: Boolean = false) =
+        XCell.Duration(TimeUtils.hoursToMinutes(hours) / 1440.0, style = if (alt) 12 else 11)
+    private fun durMinutes(minutes: Int, alt: Boolean = false) =
+        XCell.Duration(minutes.coerceAtLeast(0) / 1440.0, style = if (alt) 12 else 11)
     private fun intC(v: Int, alt: Boolean = false) = XCell.IntVal(v, style = if (alt) 10 else 4)
     private fun totLabel(v: String) = XCell.Text(v, style = 5)
     private fun totFormula(expr: String) = XCell.Formula(expr, style = 6)
+    private fun totDurationFormula(expr: String) = XCell.Formula(expr, style = 13)
 
     private fun buildDailyReportSheet(
         mineName: String,
@@ -108,8 +118,8 @@ object XlsxExporter {
         rows.add(listOf(txt("وضعیت آب‌وهوا"), txt(report?.let { WeatherType.fromName(it.weather).label } ?: "-"), txt("")))
         rows.add(listOf(txt("شیفت کاری", true), txt(report?.let { ShiftType.fromName(it.shift).label } ?: "-", true), txt("", true)))
         rows.add(listOf(txt("ماشین‌آلات فعال (روز)"), intC(mLogsDay.map { it.machineCode }.distinct().size), txt("رکوردهای ثبت‌شده: ${mLogsDay.size}")))
-        rows.add(listOf(txt("مجموع ساعت کارکرد مفید", true), num(mLogsDay.sumOf { it.workingHours }, true), txt("ساعت", true)))
-        rows.add(listOf(txt("مجموع ساعت توقف"), num(mLogsDay.sumOf { it.downtimeHours }), txt("ساعت")))
+        rows.add(listOf(txt("مجموع ساعت کارکرد مفید", true), durMinutes(TimeUtils.sumHoursToMinutes(mLogsDay) { it.workingHours }, true), txt("ساعت:دقیقه (مبنای ۶۰)", true)))
+        rows.add(listOf(txt("مجموع ساعت توقف"), durMinutes(TimeUtils.sumHoursToMinutes(mLogsDay) { it.downtimeHours }), txt("ساعت:دقیقه (مبنای ۶۰)")))
         rows.add(listOf(txt("مجموع حجم عملیات (مترمکعب)", true), num(mLogsDay.sumOf { it.outputCubicMeters }, true), txt("مترمکعب", true)))
         rows.add(listOf(txt("مجموع متراژ ترانشه/راهسازی"), num(mLogsDay.sumOf { it.outputMeters }), txt("متر طول")))
         rows.add(listOf(txt("مجموع متراژ حفاری روزانه", true), num(bhDay.sumOf { it.dailyDrilledMeters }, true), txt("متر", true)))
@@ -139,7 +149,7 @@ object XlsxExporter {
                 txt(l.dateJalali, alt), txt(ShiftType.fromName(l.shift).label, alt), txt(l.machineCode, alt),
                 txt(l.equipmentName, alt), txt(EquipmentType.fromName(l.equipmentType).label, alt),
                 txt(l.contractorName, alt), txt(l.operatorName, alt), txt(l.startTime, alt), txt(l.endTime, alt),
-                num(l.workingHours, alt), num(l.downtimeHours, alt), txt(l.downtimeReason, alt),
+                durHours(l.workingHours, alt), durHours(l.downtimeHours, alt), txt(l.downtimeReason, alt),
                 num(l.outputMeters, alt), num(l.outputCubicMeters, alt), num(l.fuelConsumedLiters, alt), txt(l.notes, alt)
             ))
         }
@@ -148,7 +158,7 @@ object XlsxExporter {
             rows.add(listOf(
                 totLabel("جمع کل"), totLabel(""), totLabel(""), totLabel("${logs.size} رکورد"),
                 totLabel(""), totLabel(""), totLabel(""), totLabel(""), totLabel(""),
-                totFormula("SUM(J3:J$endR)"), totFormula("SUM(K3:K$endR)"), totLabel(""),
+                totDurationFormula("SUM(J3:J$endR)"), totDurationFormula("SUM(K3:K$endR)"), totLabel(""),
                 totFormula("SUM(M3:M$endR)"), totFormula("SUM(N3:N$endR)"), totFormula("SUM(O3:O$endR)"), totLabel("")
             ))
         }
@@ -238,8 +248,8 @@ object XlsxExporter {
             rows.add(listOf(
                 txt(f.dateJalali, alt), txt(f.machineCode, alt), txt(f.equipmentName, alt),
                 txt(f.contractorName, alt), txt(f.operatorName, alt), txt(FuelType.fromName(f.fuelType).label, alt),
-                num(f.deliveredLiters, alt), num(f.consumedLiters, alt), num(f.workingHours, alt),
-                XCell.Formula("IFERROR(H$r/I$r,0)", style = if (alt) 9 else 3),
+                num(f.deliveredLiters, alt), num(f.consumedLiters, alt), durHours(f.workingHours, alt),
+                XCell.Formula("IFERROR(H$r/(I$r*24),0)", style = if (alt) 9 else 3),
                 num(f.operationVolumeM3, alt),
                 XCell.Formula("IFERROR(H$r/K$r,0)", style = if (alt) 9 else 3),
                 num(f.odometerKm, alt), num(f.tankBalanceLiters, alt),
@@ -250,8 +260,8 @@ object XlsxExporter {
             val endR = logs.size + 2
             rows.add(listOf(
                 totLabel("جمع / میانگین"), totLabel(""), totLabel(""), totLabel(""), totLabel(""), totLabel(""),
-                totFormula("SUM(G3:G$endR)"), totFormula("SUM(H3:H$endR)"), totFormula("SUM(I3:I$endR)"),
-                totFormula("IFERROR(H${endR + 1}/I${endR + 1},0)"), totFormula("SUM(K3:K$endR)"),
+                totFormula("SUM(G3:G$endR)"), totFormula("SUM(H3:H$endR)"), totDurationFormula("SUM(I3:I$endR)"),
+                totFormula("IFERROR(H${endR + 1}/(I${endR + 1}*24),0)"), totFormula("SUM(K3:K$endR)"),
                 totFormula("IFERROR(H${endR + 1}/K${endR + 1},0)"), totLabel(""), totLabel(""), totLabel(""), totLabel("")
             ))
         }
@@ -298,14 +308,14 @@ object XlsxExporter {
         rows.add(headers.map { hdr(it) })
         contractors.forEachIndexed { i, c ->
             val alt = i % 2 == 1
-            val hrs = mLogs.filter { it.contractorName == c.companyName }.sumOf { it.workingHours }
+            val workMin = TimeUtils.sumHoursToMinutes(mLogs.filter { it.contractorName == c.companyName }) { it.workingHours }
             val vol = mLogs.filter { it.contractorName == c.companyName }.sumOf { it.outputCubicMeters }
             val drill = boreholes.filter { it.contractorName == c.companyName }.sumOf { it.dailyDrilledMeters }
             val fuel = fuelLogs.filter { it.contractorName == c.companyName }.sumOf { it.consumedLiters }
             val pres = attLogs.count { it.contractorName == c.companyName && it.status == AttendanceStatus.PRESENT.name }
             rows.add(listOf(
                 txt(c.companyName, alt), txt(c.managerName, alt), txt(c.phone, alt), txt(c.activityType, alt),
-                intC(c.personnelCount, alt), txt(c.contractInfo, alt), num(hrs, alt), num(vol, alt),
+                intC(c.personnelCount, alt), txt(c.contractInfo, alt), durMinutes(workMin, alt), num(vol, alt),
                 num(drill, alt), num(fuel, alt), intC(pres, alt)
             ))
         }
@@ -329,7 +339,7 @@ object XlsxExporter {
             rows.add(listOf(
                 txt(l.dateJalali, alt), txt(l.machineCode, alt), txt(l.equipmentName, alt),
                 txt(EquipmentType.fromName(l.equipmentType).label, alt), txt(l.contractorName, alt),
-                num(l.workingHours, alt), num(l.outputMeters, alt), num(l.outputCubicMeters, alt),
+                durHours(l.workingHours, alt), num(l.outputMeters, alt), num(l.outputCubicMeters, alt),
                 num(l.fuelConsumedLiters, alt), txt(l.notes, alt)
             ))
         }
@@ -337,7 +347,7 @@ object XlsxExporter {
             val endR = filtered.size + 2
             rows.add(listOf(
                 totLabel("جمع کل"), totLabel(""), totLabel(""), totLabel(""), totLabel(""),
-                totFormula("SUM(F3:F$endR)"), totFormula("SUM(G3:G$endR)"), totFormula("SUM(H3:H$endR)"),
+                totDurationFormula("SUM(F3:F$endR)"), totFormula("SUM(G3:G$endR)"), totFormula("SUM(H3:H$endR)"),
                 totFormula("SUM(I3:I$endR)"), totLabel("")
             ))
         }
@@ -404,9 +414,11 @@ object XlsxExporter {
         val rows = mutableListOf<List<XCell>>()
         rows.add(titleRow("گزارش ماهانه و آمار تجمعی ($monthPrefix)", 3))
         rows.add(listOf(hdr("شاخص عملکرد"), hdr("مقدار ماهانه"), hdr("واحد")))
+        val monthWorkMin = TimeUtils.sumHoursToMinutes(mm) { it.workingHours }
+        val monthDownMin = TimeUtils.sumHoursToMinutes(mm) { it.downtimeHours }
+        rows.add(listOf(txt("کل ساعات کارکرد مفید ماشین‌آلات", false), durMinutes(monthWorkMin, false), txt("ساعت:دقیقه (مبنای ۶۰)", false)))
+        rows.add(listOf(txt("کل ساعات توقف ماشین‌آلات", true), durMinutes(monthDownMin, true), txt("ساعت:دقیقه (مبنای ۶۰)", true)))
         val metrics = listOf(
-            Triple("کل ساعات کارکرد مفید ماشین‌آلات", mm.sumOf { it.workingHours }, "ساعت"),
-            Triple("کل ساعات توقف ماشین‌آلات", mm.sumOf { it.downtimeHours }, "ساعت"),
             Triple("کل حجم عملیات ماشین‌آلات", mm.sumOf { it.outputCubicMeters }, "مترمکعب"),
             Triple("کل متراژ ترانشه و راهسازی", mm.sumOf { it.outputMeters }, "متر"),
             Triple("کل متراژ حفاری گمانه‌ها", mb.sumOf { it.dailyDrilledMeters }, "متر"),
@@ -420,7 +432,7 @@ object XlsxExporter {
             val alt = idx % 2 == 1
             rows.add(listOf(txt(label, alt), num(value, alt), txt(unit, alt)))
         }
-        return SheetDef("گزارش ماهانه و آمار تجمعی", listOf(34.0, 18.0, 14.0), rows, headerRowIndex = 2, autoFilterCols = 3)
+        return SheetDef("گزارش ماهانه و آمار تجمعی", listOf(34.0, 18.0, 20.0), rows, headerRowIndex = 2, autoFilterCols = 3)
     }
 
     private fun colName(index0: Int): String {
@@ -456,6 +468,7 @@ object XlsxExporter {
                 when (cell) {
                     is XCell.Text -> sb.append("<c r=\"$ref\" s=\"${cell.style}\" t=\"inlineStr\"><is><t>${xmlEsc(cell.value)}</t></is></c>")
                     is XCell.Num -> sb.append("<c r=\"$ref\" s=\"${cell.style}\"><v>${String.format(Locale.US, "%.2f", cell.value)}</v></c>")
+                    is XCell.Duration -> sb.append("<c r=\"$ref\" s=\"${cell.style}\"><v>${String.format(Locale.US, "%.8f", cell.excelDays)}</v></c>")
                     is XCell.IntVal -> sb.append("<c r=\"$ref\" s=\"${cell.style}\"><v>${cell.value}</v></c>")
                     is XCell.Formula -> sb.append("<c r=\"$ref\" s=\"${cell.style}\"><f>${xmlEsc(cell.expr)}</f></c>")
                 }
@@ -517,6 +530,7 @@ object XlsxExporter {
     private fun buildStylesXml(): String = buildString {
         append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
         append("<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">")
+        append("<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"[h]:mm\"/></numFmts>")
         append("<fonts count=\"4\">")
         append("<font><sz val=\"10\"/><color rgb=\"FF1E293B\"/><name val=\"Tahoma\"/></font>")
         append("<font><b/><sz val=\"10\"/><color rgb=\"FFFFFFFF\"/><name val=\"Tahoma\"/></font>")
@@ -536,7 +550,7 @@ object XlsxExporter {
         append("<border><left style=\"thin\"><color rgb=\"FFCBD5E1\"/></left><right style=\"thin\"><color rgb=\"FFCBD5E1\"/></right><top style=\"thin\"><color rgb=\"FFCBD5E1\"/></top><bottom style=\"thin\"><color rgb=\"FFCBD5E1\"/></bottom><diagonal/></border>")
         append("</borders>")
         append("<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>")
-        append("<cellXfs count=\"11\">")
+        append("<cellXfs count=\"14\">")
         append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>") // 0 default
         append("<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>") // 1 header
         append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"right\" vertical=\"center\" wrapText=\"1\" readingOrder=\"2\"/></xf>") // 2 text
@@ -548,6 +562,9 @@ object XlsxExporter {
         append("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"right\" vertical=\"center\" wrapText=\"1\" readingOrder=\"2\"/></xf>") // 8 alt text
         append("<xf numFmtId=\"4\" fontId=\"0\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>") // 9 alt num
         append("<xf numFmtId=\"3\" fontId=\"0\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>") // 10 alt int
+        append("<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>") // 11 duration [h]:mm
+        append("<xf numFmtId=\"164\" fontId=\"0\" fillId=\"5\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>") // 12 alt duration [h]:mm
+        append("<xf numFmtId=\"164\" fontId=\"2\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>") // 13 total duration [h]:mm
         append("</cellXfs></styleSheet>")
     }
 

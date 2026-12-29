@@ -9,6 +9,7 @@ import com.example.export.PdfReportExporter
 import com.example.export.XlsxExporter
 import com.example.util.PersianCalendar
 import com.example.util.SecurityUtils
+import com.example.util.TimeUtils
 import com.example.util.UtmConverter
 import com.example.util.toPersianDigits
 import org.junit.Assert.*
@@ -113,14 +114,42 @@ class MadanYarVerificationTest {
             assertTrue("Attendance sheet must have COUNTIF formula", attSheet.contains("COUNTIF("))
             val blastSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet9.xml")).bufferedReader().use { it.readText() }
             assertTrue("Sensitive field should be included when authorized", blastSheet.contains("آنفو"))
+            val stylesXml = zip.getInputStream(zip.getEntry("xl/styles.xml")).bufferedReader().use { it.readText() }
+            assertTrue("Styles must include Excel [h]:mm duration format", stylesXml.contains("formatCode=\"[h]:mm\""))
         }
 
-        // Verify sensitive blasting fields are hidden when unauthorized
+        Thread.sleep(5)
+        // Verify sensitive blasting fields are hidden when unauthorized AND filename is unique
         val maskedFile = XlsxExporter.exportMineWorkbook(context, snap, 1, "1405/10/06", includeSensitiveBlasting = false)
+        assertNotEquals("Each exported workbook should have a unique filename", file.name, maskedFile.name)
         ZipFile(maskedFile).use { zip ->
             val blastSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet9.xml")).bufferedReader().use { it.readText() }
             assertFalse("Sensitive explosive data must be excluded when locked", blastSheet.contains("آنفو"))
         }
+    }
+
+    @Test
+    fun `base-60 duration math sums hours and minutes accurately`() {
+        assertEquals(570, TimeUtils.hoursToMinutes(9.5))
+        assertEquals("9:30", TimeUtils.formatHoursAsDuration(9.5, persianDigits = false))
+        assertEquals("۹ ساعت و ۳۰ دقیقه", TimeUtils.formatDurationVerbose(570, persianDigits = true))
+
+        // 9:30 + 9:30 = 19:00 (not 18:60 or 18.6)
+        val doubleShift = listOf(TimeUtils.minutesToHours(TimeUtils.toTotalMinutes(9, 30)), TimeUtils.minutesToHours(TimeUtils.toTotalMinutes(9, 30)))
+        assertEquals("19:00", TimeUtils.formatDurationHHMM(TimeUtils.sumHoursToMinutes(doubleShift) { it }, persianDigits = false))
+
+        // 8:30 + 9:30 + 0:45 = 18:45
+        val mixed = listOf(
+            TimeUtils.minutesToHours(TimeUtils.toTotalMinutes(8, 30)),
+            TimeUtils.minutesToHours(TimeUtils.toTotalMinutes(9, 30)),
+            TimeUtils.minutesToHours(TimeUtils.toTotalMinutes(0, 45))
+        )
+        assertEquals(1125, TimeUtils.sumHoursToMinutes(mixed) { it })
+        assertEquals("18:45", TimeUtils.formatDurationHHMM(TimeUtils.sumHoursToMinutes(mixed) { it }, persianDigits = false))
+
+        // Overnight shift 20:00 -> 04:00 = 8:00
+        assertEquals(480, TimeUtils.diffStartEndMinutes("20:00", "04:00"))
+        assertEquals(570, TimeUtils.diffStartEndMinutes("07:00", "16:30"))
     }
 
     @Test
