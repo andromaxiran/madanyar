@@ -51,6 +51,14 @@ fun AttendanceScreen(
         state.personnel.filter { activeMineId == 0L || it.mineId == activeMineId || it.mineId == 0L }
     }
 
+    val groupedPersonnel = remember(allPersonnel) {
+        allPersonnel
+            .groupBy { it.contractorName.ifBlank { "کارفرما" } }
+            .entries
+            .sortedWith(compareBy { if (it.key == "کارفرما") "zzzz" else it.key })
+            .map { (company, people) -> company to people.sortedBy { it.fullName } }
+    }
+
     val contractorCounts = remember(dayRecords) {
         dayRecords.groupBy { it.contractorName.ifBlank { "کارفرما" } }
             .mapValues { (_, list) ->
@@ -173,54 +181,47 @@ fun AttendanceScreen(
                     )
                 }
             } else {
-                items(allPersonnel, key = { it.id }) { person ->
-                    val existing = dayRecords.firstOrNull { it.personnelId == person.id }
-                    val currentStatus = existing?.let { AttendanceStatus.fromName(it.status) }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                groupedPersonnel.forEach { (company, people) ->
+                    val companyPresent = people.count { person ->
+                        val st = dayRecords.firstOrNull { it.personnelId == person.id }?.status
+                        st == AttendanceStatus.PRESENT.name || st == AttendanceStatus.LATE.name
+                    }
+                    item(key = "company_header_$company") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = NavyContainer,
+                            border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.25f))
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(person.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "${person.personnelCode} • ${person.position.ifBlank { "پرسنل" }} • ${person.contractorName.ifBlank { "کارفرما" }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (existing != null) {
-                                    IconButton(onClick = { onDeleteAttendance(existing) }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "حذف ثبت امروز", tint = SlateMuted)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Business, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                                    Column {
+                                        Text(
+                                            company,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NavyPrimary
+                                        )
+                                        Text(
+                                            "حاضر: ${formatDecimal(companyPresent.toDouble(), 0, p)} از ${formatDecimal(people.size.toDouble(), 0, p)} نفر",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = StatusGreen
+                                        )
                                     }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AttendanceStatus.entries.forEach { st ->
-                                    val isSel = currentStatus == st
-                                    val chipColor = when (st) {
-                                        AttendanceStatus.PRESENT -> StatusGreen
-                                        AttendanceStatus.ABSENT -> StatusRed
-                                        AttendanceStatus.LATE -> StatusAmber
-                                        AttendanceStatus.LEAVE -> StatusBlue
-                                        AttendanceStatus.MISSION -> StatusPurple
-                                        AttendanceStatus.HALF_DAY -> OrangeAccent
-                                    }
-                                    FilterChip(
-                                        selected = isSel,
-                                        onClick = {
+                                TextButton(
+                                    onClick = {
+                                        people.forEach { person ->
+                                            val existing = dayRecords.firstOrNull { it.personnelId == person.id }
                                             onSaveAttendance(
                                                 AttendanceLogEntity(
                                                     id = existing?.id ?: 0L,
@@ -232,18 +233,95 @@ fun AttendanceScreen(
                                                     contractorName = person.contractorName,
                                                     dateJalali = dateKey,
                                                     shift = selectedShift.name,
-                                                    checkIn = if (st == AttendanceStatus.LATE) "08:00" else "07:00",
-                                                    checkOut = if (st == AttendanceStatus.HALF_DAY) "12:00" else "16:00",
-                                                    status = st.name
+                                                    checkIn = "07:00",
+                                                    checkOut = "16:00",
+                                                    status = AttendanceStatus.PRESENT.name
                                                 )
                                             )
-                                        },
-                                        label = { Text(st.label, style = MaterialTheme.typography.labelMedium) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = chipColor,
-                                            selectedLabelColor = Color.White
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusGreen)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("همه حاضر", color = StatusGreen, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+
+                    items(people, key = { it.id }) { person ->
+                        val existing = dayRecords.firstOrNull { it.personnelId == person.id }
+                        val currentStatus = existing?.let { AttendanceStatus.fromName(it.status) }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(person.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${person.personnelCode} • ${person.position.ifBlank { "پرسنل" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    )
+                                    }
+                                    if (existing != null) {
+                                        IconButton(onClick = { onDeleteAttendance(existing) }) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "حذف ثبت امروز", tint = SlateMuted)
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AttendanceStatus.entries.forEach { st ->
+                                        val isSel = currentStatus == st
+                                        val chipColor = when (st) {
+                                            AttendanceStatus.PRESENT -> StatusGreen
+                                            AttendanceStatus.ABSENT -> StatusRed
+                                            AttendanceStatus.LATE -> StatusAmber
+                                            AttendanceStatus.LEAVE -> StatusBlue
+                                            AttendanceStatus.MISSION -> StatusPurple
+                                            AttendanceStatus.HALF_DAY -> OrangeAccent
+                                        }
+                                        FilterChip(
+                                            selected = isSel,
+                                            onClick = {
+                                                onSaveAttendance(
+                                                    AttendanceLogEntity(
+                                                        id = existing?.id ?: 0L,
+                                                        mineId = activeMineId,
+                                                        personnelId = person.id,
+                                                        fullName = person.fullName,
+                                                        personnelCode = person.personnelCode,
+                                                        position = person.position,
+                                                        contractorName = person.contractorName,
+                                                        dateJalali = dateKey,
+                                                        shift = selectedShift.name,
+                                                        checkIn = if (st == AttendanceStatus.LATE) "08:00" else "07:00",
+                                                        checkOut = if (st == AttendanceStatus.HALF_DAY) "12:00" else "16:00",
+                                                        status = st.name
+                                                    )
+                                                )
+                                            },
+                                            label = { Text(st.label, style = MaterialTheme.typography.labelMedium) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = chipColor,
+                                                selectedLabelColor = Color.White
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }

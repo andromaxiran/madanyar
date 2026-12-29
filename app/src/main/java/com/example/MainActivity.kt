@@ -223,9 +223,10 @@ class MainActivity : FragmentActivity() {
                                         onPrevDay = { viewModel.shiftDate(-1) },
                                         onNextDay = { viewModel.shiftDate(1) },
                                         onPickDate = { showDatePicker = true },
+                                        onSelectDate = { date -> viewModel.selectDate(date) },
                                         onSaveReport = viewModel::saveDailyReport,
                                         onCopyYesterday = viewModel::copyPreviousDay,
-                                        onGeneratePdf = { report, onReady -> viewModel.generatePdfReport(report, onReady) },
+                                        onGeneratePdf = { report, extraDates, onReady -> viewModel.generatePdfReport(report, extraDates, onReady) },
                                         onGenerateExcel = { report, onReady -> viewModel.generateExcelWorkbook(report, onReady) },
                                         onShareFile = viewModel::shareFile
                                     )

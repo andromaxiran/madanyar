@@ -120,7 +120,7 @@ object XlsxExporter {
         rows.add(listOf(txt("ماشین‌آلات فعال (روز)"), intC(mLogsDay.map { it.machineCode }.distinct().size), txt("رکوردهای ثبت‌شده: ${mLogsDay.size}")))
         rows.add(listOf(txt("مجموع ساعت کارکرد مفید", true), durMinutes(TimeUtils.sumHoursToMinutes(mLogsDay) { it.workingHours }, true), txt("ساعت:دقیقه (مبنای ۶۰)", true)))
         rows.add(listOf(txt("مجموع ساعت توقف"), durMinutes(TimeUtils.sumHoursToMinutes(mLogsDay) { it.downtimeHours }), txt("ساعت:دقیقه (مبنای ۶۰)")))
-        rows.add(listOf(txt("مجموع حجم عملیات (مترمکعب)", true), num(mLogsDay.sumOf { it.outputCubicMeters }, true), txt("مترمکعب", true)))
+        rows.add(listOf(txt("مجموع حجم عملیات (متر مکعب)", true), num(mLogsDay.sumOf { it.outputCubicMeters }, true), txt("متر مکعب", true)))
         rows.add(listOf(txt("مجموع متراژ ترانشه/راهسازی"), num(mLogsDay.sumOf { it.outputMeters }), txt("متر طول")))
         rows.add(listOf(txt("مجموع متراژ حفاری روزانه", true), num(bhDay.sumOf { it.dailyDrilledMeters }, true), txt("متر", true)))
         rows.add(listOf(txt("مصرف سوخت روز (لیتر)"), num(fuelDay.sumOf { it.consumedLiters }.takeIf { it > 0 } ?: mLogsDay.sumOf { it.fuelConsumedLiters }), txt("لیتر")))
@@ -138,7 +138,7 @@ object XlsxExporter {
         val headers = listOf(
             "تاریخ", "شیفت", "کد دستگاه", "نام دستگاه", "نوع ماشین", "پیمانکار", "اپراتور",
             "ساعت شروع", "ساعت پایان", "کارکرد مفید (ساعت)", "توقف (ساعت)", "علت توقف",
-            "متراژ (متر)", "حجم (مترمکعب)", "سوخت (لیتر)", "توضیحات"
+            "متراژ (متر)", "حجم (متر مکعب)", "سوخت (لیتر)", "توضیحات"
         )
         val rows = mutableListOf<List<XCell>>()
         rows.add(titleRow("ثبت کارکرد روزانه ماشین‌آلات و تجهیزات", headers.size))
@@ -236,8 +236,8 @@ object XlsxExporter {
     private fun buildFuelSheet(logs: List<FuelLogEntity>): SheetDef {
         val headers = listOf(
             "تاریخ", "کد دستگاه", "نام دستگاه", "پیمانکار", "اپراتور", "نوع سوخت",
-            "تحویلی (لیتر)", "مصرفی (لیتر)", "ساعت کارکرد", "لیتر بر ساعت", "حجم عملیات (m³)",
-            "لیتر بر m³", "کیلومتر", "موجودی مخزن", "تحویل‌دهنده", "تحویل‌گیرنده"
+            "تحویلی (لیتر)", "مصرفی (لیتر)", "ساعت کارکرد", "لیتر بر ساعت", "حجم عملیات (متر مکعب)",
+            "لیتر بر متر مکعب", "کیلومتر", "موجودی مخزن", "تحویل‌دهنده", "تحویل‌گیرنده"
         )
         val rows = mutableListOf<List<XCell>>()
         rows.add(titleRow("مدیریت سوخت ماشین‌آلات و پیمانکاران", headers.size))
@@ -277,11 +277,16 @@ object XlsxExporter {
         val rows = mutableListOf<List<XCell>>()
         rows.add(titleRow("حضور و غیاب پرسنل معدن", headers.size))
         rows.add(headers.map { hdr(it) })
-        logs.forEachIndexed { i, a ->
+        val grouped = logs.sortedWith(
+            compareBy<AttendanceLogEntity> { it.dateJalali }
+                .thenBy { it.contractorName.ifBlank { "کارفرما" } }
+                .thenBy { it.fullName }
+        )
+        grouped.forEachIndexed { i, a ->
             val alt = i % 2 == 1
             rows.add(listOf(
                 txt(a.dateJalali, alt), txt(a.fullName, alt), txt(a.personnelCode, alt),
-                txt(a.position, alt), txt(a.contractorName, alt), txt(ShiftType.fromName(a.shift).label, alt),
+                txt(a.position, alt), txt(a.contractorName.ifBlank { "کارفرما" }, alt), txt(ShiftType.fromName(a.shift).label, alt),
                 txt(a.checkIn, alt), txt(a.checkOut, alt), txt(AttendanceStatus.fromName(a.status).label, alt)
             ))
         }
@@ -301,7 +306,7 @@ object XlsxExporter {
     ): SheetDef {
         val headers = listOf(
             "نام شرکت", "مسئول", "شماره تماس", "نوع فعالیت", "تعداد پرسنل", "قرارداد",
-            "ساعات کارکرد ماشین", "حجم عملیات (m³)", "متراژ حفاری (m)", "مصرف سوخت (L)", "حضور ثبت‌شده"
+            "ساعات کارکرد ماشین", "حجم عملیات (متر مکعب)", "متراژ حفاری (متر)", "مصرف سوخت (لیتر)", "حضور ثبت‌شده"
         )
         val rows = mutableListOf<List<XCell>>()
         rows.add(titleRow("عملکرد شرکت‌های پیمانکار", headers.size))
@@ -330,7 +335,7 @@ object XlsxExporter {
                 it.equipmentType == EquipmentType.ROAD_MACHINERY.name ||
                 it.outputMeters > 0
         }
-        val headers = listOf("تاریخ", "کد دستگاه", "نام دستگاه", "نوع عملیات", "پیمانکار", "ساعت کارکرد", "متر طول", "مترمکعب", "سوخت (لیتر)", "توضیحات")
+        val headers = listOf("تاریخ", "کد دستگاه", "نام دستگاه", "نوع عملیات", "پیمانکار", "ساعت کارکرد", "متر طول", "متر مکعب", "سوخت (لیتر)", "توضیحات")
         val rows = mutableListOf<List<XCell>>()
         rows.add(titleRow("عملیات ترانشه‌زنی و راهسازی", headers.size))
         rows.add(headers.map { hdr(it) })
@@ -355,7 +360,7 @@ object XlsxExporter {
     }
 
     private fun buildBlastingSheet(logs: List<BlastingLogEntity>, includeSensitive: Boolean): SheetDef {
-        val baseHeaders = mutableListOf("تاریخ", "محل عملیات", "بلوک", "پیمانکار", "تعداد چال", "متراژ چال (m)", "حجم شکافته‌شده (m³)", "پیشرفت (%)")
+        val baseHeaders = mutableListOf("تاریخ", "محل عملیات", "بلوک", "پیمانکار", "تعداد چال", "متراژ چال (متر)", "حجم شکافته‌شده (متر مکعب)", "پیشرفت (%)")
         if (includeSensitive) {
             baseHeaders.addAll(listOf("نوع ماده", "مقدار خرج (kg)", "زمان انفجار", "مسئول آتشباری"))
         }
@@ -419,10 +424,10 @@ object XlsxExporter {
         rows.add(listOf(txt("کل ساعات کارکرد مفید ماشین‌آلات", false), durMinutes(monthWorkMin, false), txt("ساعت:دقیقه (مبنای ۶۰)", false)))
         rows.add(listOf(txt("کل ساعات توقف ماشین‌آلات", true), durMinutes(monthDownMin, true), txt("ساعت:دقیقه (مبنای ۶۰)", true)))
         val metrics = listOf(
-            Triple("کل حجم عملیات ماشین‌آلات", mm.sumOf { it.outputCubicMeters }, "مترمکعب"),
+            Triple("کل حجم عملیات ماشین‌آلات", mm.sumOf { it.outputCubicMeters }, "متر مکعب"),
             Triple("کل متراژ ترانشه و راهسازی", mm.sumOf { it.outputMeters }, "متر"),
             Triple("کل متراژ حفاری گمانه‌ها", mb.sumOf { it.dailyDrilledMeters }, "متر"),
-            Triple("حجم سنگ شکافته‌شده", mbl.sumOf { it.brokenVolumeM3 }, "مترمکعب"),
+            Triple("حجم سنگ شکافته‌شده", mbl.sumOf { it.brokenVolumeM3 }, "متر مکعب"),
             Triple("کل سوخت تحویلی", mf.sumOf { it.deliveredLiters }, "لیتر"),
             Triple("کل سوخت مصرفی", mf.sumOf { it.consumedLiters }.takeIf { it > 0 } ?: mm.sumOf { it.fuelConsumedLiters }, "لیتر"),
             Triple("نفر-روز حاضر", ma.count { it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name }.toDouble(), "نفر-روز"),

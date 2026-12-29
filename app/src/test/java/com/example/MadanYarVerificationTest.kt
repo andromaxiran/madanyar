@@ -108,14 +108,38 @@ class MadanYarVerificationTest {
             }
             val machineSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet2.xml")).bufferedReader().use { it.readText() }
             assertTrue("Machine sheet must have SUM formula", machineSheet.contains("SUM("))
+            assertTrue("Machine sheet must use متر مکعب", machineSheet.contains("متر مکعب"))
+            assertFalse("Machine sheet must not use m³", machineSheet.contains("m³"))
             val fuelSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet5.xml")).bufferedReader().use { it.readText() }
             assertTrue("Fuel sheet must have IFERROR formula", fuelSheet.contains("IFERROR("))
+            assertTrue("Fuel sheet must use متر مکعب", fuelSheet.contains("متر مکعب"))
             val attSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet6.xml")).bufferedReader().use { it.readText() }
             assertTrue("Attendance sheet must have COUNTIF formula", attSheet.contains("COUNTIF("))
             val blastSheet = zip.getInputStream(zip.getEntry("xl/worksheets/sheet9.xml")).bufferedReader().use { it.readText() }
             assertTrue("Sensitive field should be included when authorized", blastSheet.contains("آنفو"))
+            assertTrue("Blasting sheet must use متر مکعب", blastSheet.contains("متر مکعب"))
+            assertFalse("Blasting sheet must not use m³", blastSheet.contains("m³"))
             val stylesXml = zip.getInputStream(zip.getEntry("xl/styles.xml")).bufferedReader().use { it.readText() }
             assertTrue("Styles must include Excel [h]:mm duration format", stylesXml.contains("formatCode=\"[h]:mm\""))
+        }
+
+        // Verify attendance rows are grouped by company (same company rows appear adjacent)
+        val groupedSnap = snap.copy(
+            attendanceLogs = listOf(
+                AttendanceLogEntity(id = 1, mineId = 1, personnelId = 1, fullName = "علی رضایی", personnelCode = "P-1", position = "اپراتور", contractorName = "بتا معدن", dateJalali = "1405/10/06", status = AttendanceStatus.PRESENT.name),
+                AttendanceLogEntity(id = 2, mineId = 1, personnelId = 2, fullName = "حسن محمدی", personnelCode = "P-2", position = "راننده", contractorName = "آلفا حفاری", dateJalali = "1405/10/06", status = AttendanceStatus.PRESENT.name),
+                AttendanceLogEntity(id = 3, mineId = 1, personnelId = 3, fullName = "مهدی کریمی", personnelCode = "P-3", position = "مکانیک", contractorName = "بتا معدن", dateJalali = "1405/10/06", status = AttendanceStatus.ABSENT.name)
+            )
+        )
+        Thread.sleep(5)
+        val groupedFile = XlsxExporter.exportMineWorkbook(context, groupedSnap, 1, "1405/10/06", includeSensitiveBlasting = true)
+        ZipFile(groupedFile).use { zip ->
+            val attXml = zip.getInputStream(zip.getEntry("xl/worksheets/sheet6.xml")).bufferedReader().use { it.readText() }
+            val idxAlpha = attXml.indexOf("آلفا حفاری")
+            val idxBetaFirst = attXml.indexOf("بتا معدن")
+            val idxBetaSecond = attXml.indexOf("بتا معدن", idxBetaFirst + 1)
+            assertTrue("Alpha company row must appear before Beta rows", idxAlpha in 0 until idxBetaFirst)
+            assertTrue("Both Beta company rows must appear together", idxBetaSecond > idxBetaFirst)
         }
 
         Thread.sleep(5)

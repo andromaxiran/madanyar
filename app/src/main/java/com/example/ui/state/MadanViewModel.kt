@@ -481,7 +481,11 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Exporters ---
-    fun generatePdfReport(reportToSave: DailyReportEntity? = null, onReady: (File) -> Unit) = viewModelScope.launch {
+    fun generatePdfReport(
+        reportToSave: DailyReportEntity? = null,
+        extraDates: List<String> = emptyList(),
+        onReady: (File) -> Unit
+    ) = viewModelScope.launch {
         val state = uiState.value
         if (state.activeMineId == 0L) {
             toast("ابتدا اطلاعات یک معدن را ثبت کنید یا داده آزمایشی بارگذاری کنید.")
@@ -497,12 +501,14 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
                     repo.saveDailyReport(reportToSave.copy(mineId = mineId))
                 }
                 val snap = repo.getSnapshot()
+                val included = (extraDates + state.dateKey).distinct().sorted()
                 val file = PdfReportExporter.generateDailyReportPdf(
                     context = ctx,
                     snapshot = snap,
                     mineId = state.activeMineId,
                     dateJalali = state.dateKey,
-                    includeSensitiveBlasting = state.canViewSensitiveBlasting
+                    includeSensitiveBlasting = state.canViewSensitiveBlasting,
+                    includedDates = included
                 )
                 val downloadsPath = FileHelper.saveCopyToDownloads(ctx, file, mimeType)
                 val location = downloadsPath ?: "حافظه داخلی برنامه (exports/${file.name})"

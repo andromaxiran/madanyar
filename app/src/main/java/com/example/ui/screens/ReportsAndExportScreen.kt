@@ -5,8 +5,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -33,6 +35,8 @@ import com.example.ui.state.ExportedReportInfo
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
 import com.example.util.FileHelper
+import com.example.util.JalaliDate
+import com.example.util.PersianCalendar
 import com.example.util.TimeUtils
 import com.example.util.formatDecimal
 import com.example.util.toPersianDigits
@@ -44,9 +48,10 @@ fun ReportsAndExportScreen(
     onPrevDay: () -> Unit,
     onNextDay: () -> Unit,
     onPickDate: () -> Unit,
+    onSelectDate: (JalaliDate) -> Unit,
     onSaveReport: (DailyReportEntity) -> Unit,
     onCopyYesterday: () -> Unit,
-    onGeneratePdf: (DailyReportEntity, onReady: (File) -> Unit) -> Unit,
+    onGeneratePdf: (DailyReportEntity, List<String>, onReady: (File) -> Unit) -> Unit,
     onGenerateExcel: (DailyReportEntity, onReady: (File) -> Unit) -> Unit,
     onShareFile: (File, String, String) -> Unit
 ) {
@@ -76,6 +81,45 @@ fun ReportsAndExportScreen(
     var readyReportDialog by remember { mutableStateOf<ExportedReportInfo?>(null) }
     var pendingDialogFile by remember { mutableStateOf<File?>(null) }
     var pendingSaveReport by remember { mutableStateOf<ExportedReportInfo?>(null) }
+
+    // Previous days inclusion state for multi-day PDF reports
+    var includePrevMode by remember { mutableStateOf(0) } // 0: only today, 1: last 3, 2: last 7, 3: manual
+    var manualSelectedDates by remember(activeMineId) { mutableStateOf<Set<String>>(emptySet()) }
+
+    val availablePrevDates = remember(
+        state.dailyReports,
+        state.machineLogs,
+        state.boreholes,
+        state.blastingLogs,
+        state.fuelLogs,
+        state.attendanceLogs,
+        activeMineId,
+        dateKey
+    ) {
+        buildSet {
+            state.dailyReports.filter { it.mineId == activeMineId && it.dateJalali < dateKey }.forEach { add(it.dateJalali) }
+            state.machineLogs.filter { it.mineId == activeMineId && it.dateJalali < dateKey }.forEach { add(it.dateJalali) }
+            state.boreholes.filter { it.mineId == activeMineId && it.dateJalali < dateKey }.forEach { add(it.dateJalali) }
+            state.blastingLogs.filter { it.mineId == activeMineId && it.dateJalali < dateKey }.forEach { add(it.dateJalali) }
+            state.fuelLogs.filter { it.mineId == activeMineId && it.dateJalali < dateKey }.forEach { add(it.dateJalali) }
+            state.attendanceLogs.filter { it.mineId == activeMineId && it.dateJalali < dateKey }.forEach { add(it.dateJalali) }
+        }.sortedDescending()
+    }
+
+    val previousSavedReports = remember(state.dailyReports, activeMineId, dateKey) {
+        state.dailyReports
+            .filter { it.mineId == activeMineId && it.dateJalali < dateKey }
+            .sortedByDescending { it.dateJalali }
+    }
+
+    val selectedExtraDates = remember(includePrevMode, availablePrevDates, manualSelectedDates) {
+        when (includePrevMode) {
+            1 -> availablePrevDates.take(2)
+            2 -> availablePrevDates.take(6)
+            3 -> manualSelectedDates.filter { it in availablePrevDates }.sortedDescending()
+            else -> emptyList()
+        }
+    }
 
     LaunchedEffect(pendingDialogFile, state.lastExportedReport) {
         val target = pendingDialogFile ?: return@LaunchedEffect
@@ -177,17 +221,130 @@ fun ReportsAndExportScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("تولید و ارسال گزارش پایان شیفت", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        "خروجی واقعی PDF فارسی راست‌چین با فونت Vazirmatn، نمودار، عکس و امضا + فایل Excel ده‌شیتی (XLSX) با فرمول و فیلتر. نسخه فایل به‌صورت خودکار در پوشه Downloads/MadanYar ذخیره می‌شود.",
+                        "خروجی واقعی PDF فارسی راست‌چین با فونت Vazirmatn، نمودار پیشرفت، عکس و امضا + فایل Excel ده‌شیتی (XLSX) با فرمول و فیلتر. نسخه فایل به‌صورت خودکار در پوشه Downloads/MadanYar ذخیره می‌شود.",
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.bodySmall
                     )
+
+                    // Multi-day previous report inclusion selector
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "شامل کردن گزارش‌های روزهای قبل در PDF:",
+                                color = Color.White.copy(alpha = 0.92f),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (selectedExtraDates.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = OrangeAccent.copy(alpha = 0.25f)
+                                ) {
+                                    Text(
+                                        "${(selectedExtraDates.size + 1).let { if (p) it.toPersianDigits() else it.toString() }} روز",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        val modes = listOf(
+                            0 to "فقط امروز",
+                            1 to "۳ روز اخیر",
+                            2 to "۷ روز اخیر",
+                            3 to "انتخاب دستی"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            modes.forEach { (idx, label) ->
+                                val selected = includePrevMode == idx
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { includePrevMode = idx },
+                                    label = {
+                                        Text(
+                                            label,
+                                            color = if (selected) NavyPrimary else Color.White,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color.White,
+                                        containerColor = Color.White.copy(alpha = 0.12f)
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = Color.White.copy(alpha = 0.35f),
+                                        selectedBorderColor = Color.White
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("include_prev_mode_$idx")
+                                )
+                            }
+                        }
+                        if (includePrevMode == 3) {
+                            if (availablePrevDates.isEmpty()) {
+                                Text(
+                                    "هیچ گزارش یا رکوردی از روزهای قبل ثبت نشده است.",
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    availablePrevDates.take(15).forEach { d ->
+                                        val checked = d in manualSelectedDates
+                                        FilterChip(
+                                            selected = checked,
+                                            onClick = {
+                                                manualSelectedDates = if (checked) manualSelectedDates - d else manualSelectedDates + d
+                                            },
+                                            label = {
+                                                Text(
+                                                    if (p) d.toPersianDigits() else d,
+                                                    color = if (checked) NavyPrimary else Color.White,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
+                                            leadingIcon = if (checked) {
+                                                { Icon(Icons.Default.Check, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(16.dp)) }
+                                            } else null,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = OrangeAccent.copy(alpha = 0.95f),
+                                                containerColor = Color.White.copy(alpha = 0.1f)
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = checked,
+                                                borderColor = Color.White.copy(alpha = 0.3f),
+                                                selectedBorderColor = OrangeAccent
+                                            ),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (state.isBusy) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = OrangeAccent)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                onGeneratePdf(currentEntity()) { file -> pendingDialogFile = file }
+                                onGeneratePdf(currentEntity(), selectedExtraDates) { file -> pendingDialogFile = file }
                             },
                             enabled = !state.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = OrangeAccent),
@@ -195,7 +352,7 @@ fun ReportsAndExportScreen(
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("تولید PDF فارسی")
+                            Text(if (selectedExtraDates.isEmpty()) "تولید PDF فارسی" else "تولید PDF تجمیعی")
                         }
                         Button(
                             onClick = {
@@ -213,7 +370,7 @@ fun ReportsAndExportScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
-                                onGeneratePdf(currentEntity()) { file -> PdfReportExporter.printPdfFile(context, file, "گزارش معدن $dateKey") }
+                                onGeneratePdf(currentEntity(), selectedExtraDates) { file -> PdfReportExporter.printPdfFile(context, file, "گزارش معدن $dateKey") }
                             },
                             enabled = !state.isBusy,
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
@@ -257,13 +414,124 @@ fun ReportsAndExportScreen(
             }
         }
 
+        // === PREVIOUS SAVED REPORTS CARD ===
+        if (previousSavedReports.isNotEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("previous_reports_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(20.dp))
+                                Text("گزارش‌های ثبت‌شده روزهای قبل", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                "${previousSavedReports.size.let { if (p) it.toPersianDigits() else it.toString() }} مورد",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        previousSavedReports.take(6).forEach { rep ->
+                            val isIncluded = rep.dateJalali in selectedExtraDates
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                if (p) rep.dateJalali.toPersianDigits() else rep.dateJalali,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = (if (rep.isApproved) StatusGreen else StatusAmber).copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    if (rep.isApproved) "تأییدشده" else "پیش‌نویس",
+                                                    color = if (rep.isApproved) StatusGreen else StatusAmber,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            rep.reportNumber,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = isIncluded,
+                                        onClick = {
+                                            val currentSet = if (includePrevMode == 3) manualSelectedDates else selectedExtraDates.toSet()
+                                            manualSelectedDates = if (isIncluded) currentSet - rep.dateJalali else currentSet + rep.dateJalali
+                                            includePrevMode = 3
+                                        },
+                                        label = {
+                                            Text(
+                                                if (isIncluded) "اضافه‌شده" else "افزودن",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (isIncluded) Icons.Default.Check else Icons.Default.Add,
+                                                contentDescription = if (isIncluded) "حذف از گزارش" else "افزودن به گزارش",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { PersianCalendar.parse(rep.dateJalali)?.let(onSelectDate) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = "باز کردن گزارش روز ${rep.dateJalali}",
+                                            tint = NavyPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Auto summary chips
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniStatPill("ساعت ماشین", TimeUtils.formatDurationHHMM(TimeUtils.sumHoursToMinutes(dayMachines) { it.workingHours }, p), NavyPrimary, Modifier.weight(1f))
-                MiniStatPill("حفاری", "${formatDecimal(dayBoreholes.sumOf { it.dailyDrilledMeters }, 1, p)}م", StatusBlue, Modifier.weight(1f))
-                MiniStatPill("حجم سنگ/خاک", formatDecimal(dayMachines.sumOf { it.outputCubicMeters } + dayBlasting.sumOf { it.brokenVolumeM3 }, 0, p), OrangeAccent, Modifier.weight(1f))
-                MiniStatPill("سوخت", "${formatDecimal(dayFuel.sumOf { it.consumedLiters }, 0, p)}ل", StatusAmber, Modifier.weight(1f))
+                MiniStatPill("حفاری", "${formatDecimal(dayBoreholes.sumOf { it.dailyDrilledMeters }, 1, p)} متر", StatusBlue, Modifier.weight(1f))
+                MiniStatPill("حجم عملیات", "${formatDecimal(dayMachines.sumOf { it.outputCubicMeters } + dayBlasting.sumOf { it.brokenVolumeM3 }, 0, p)} متر مکعب", OrangeAccent, Modifier.weight(1f))
+                MiniStatPill("سوخت", "${formatDecimal(dayFuel.sumOf { it.consumedLiters }, 0, p)} لیتر", StatusAmber, Modifier.weight(1f))
             }
         }
 
