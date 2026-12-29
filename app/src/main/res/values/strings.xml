@@ -28,4 +28,5 @@
     <string name="desc_pick_date">انتخاب تاریخ شمسی</string>
     <string name="desc_prev_day">روز قبل</string>
     <string name="desc_next_day">روز بعد</string>
+    <string name="creator_credit">سازنده : احمد شمسایی</string>
 </resources>

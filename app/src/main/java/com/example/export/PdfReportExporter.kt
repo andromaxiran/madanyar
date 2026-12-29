@@ -436,7 +436,7 @@ object PdfReportExporter {
         // Draw footer on final page
         val totalFooterY = PAGE_H - MARGIN - 12f
         drawRtlText(
-            "تولیدشده با اپلیکیشن معدن‌یار  |  گزارش آفلاین عملیات معدن  |  صفحه ${pageIndex.toPersianDigits()}",
+            "تولیدشده با اپلیکیشن معدن‌یار  |  سازنده : احمد شمسایی  |  صفحه ${pageIndex.toPersianDigits()}",
             MARGIN, totalFooterY, CONTENT_W, paintText(7.5f, SLATE), Layout.Alignment.ALIGN_CENTER
         )
         doc.finishPage(page)
