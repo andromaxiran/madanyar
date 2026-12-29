@@ -1,12 +1,15 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +20,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.DailyReportEntity
@@ -25,10 +29,12 @@ import com.example.data.model.ShiftType
 import com.example.data.model.WeatherType
 import com.example.export.PdfReportExporter
 import com.example.ui.components.*
+import com.example.ui.state.ExportedReportInfo
 import com.example.ui.state.MadanUiState
 import com.example.ui.theme.*
 import com.example.util.FileHelper
 import com.example.util.formatDecimal
+import com.example.util.toPersianDigits
 import java.io.File
 
 @Composable
@@ -66,6 +72,59 @@ fun ReportsAndExportScreen(
     var isApproved by remember(existing, dateKey) { mutableStateOf(existing?.isApproved ?: false) }
 
     var showSignaturePad by remember { mutableStateOf(false) }
+    var readyReportDialog by remember { mutableStateOf<ExportedReportInfo?>(null) }
+    var pendingDialogFile by remember { mutableStateOf<File?>(null) }
+    var pendingSaveReport by remember { mutableStateOf<ExportedReportInfo?>(null) }
+
+    LaunchedEffect(pendingDialogFile, state.lastExportedReport) {
+        val target = pendingDialogFile ?: return@LaunchedEffect
+        val info = state.lastExportedReport
+        if (info != null && info.file.absolutePath == target.absolutePath) {
+            readyReportDialog = info
+            pendingDialogFile = null
+        }
+    }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destUri ->
+        val info = pendingSaveReport
+        pendingSaveReport = null
+        if (destUri != null && info != null) {
+            val ok = FileHelper.copyFileToUri(context, info.file, destUri)
+            Toast.makeText(
+                context,
+                if (ok) "فایل PDF در پوشه انتخابی ذخیره شد." else "خطا در ذخیره فایل PDF.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val saveExcelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { destUri ->
+        val info = pendingSaveReport
+        pendingSaveReport = null
+        if (destUri != null && info != null) {
+            val ok = FileHelper.copyFileToUri(context, info.file, destUri)
+            Toast.makeText(
+                context,
+                if (ok) "فایل Excel در پوشه انتخابی ذخیره شد." else "خطا در ذخیره فایل Excel.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    fun launchSaveToFolder(info: ExportedReportInfo) {
+        pendingSaveReport = info
+        if (info.isPdf) savePdfLauncher.launch(info.file.name)
+        else saveExcelLauncher.launch(info.file.name)
+    }
+
+    fun shareReport(info: ExportedReportInfo) {
+        val title = if (info.isPdf) "اشتراک‌گذاری گزارش PDF معدن" else "اشتراک‌گذاری فایل Excel معدن"
+        FileHelper.shareFile(context, info.file, info.mimeType, title)
+    }
 
     val dayMachines = state.machineLogs.filter { it.mineId == activeMineId && it.dateJalali == dateKey }
     val dayBoreholes = state.boreholes.filter { it.mineId == activeMineId && it.dateJalali == dateKey }
@@ -117,8 +176,8 @@ fun ReportsAndExportScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("تولید و ارسال گزارش پایان شیفت", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        "خروجی واقعی PDF فارسی راست‌چین با فونت Vazirmatn، نمودار، عکس و امضا + فایل Excel ده‌شیتی (XLSX) با فرمول و فیلتر.",
-                        color = Color.White.copy(alpha = 0.8f),
+                        "خروجی واقعی PDF فارسی راست‌چین با فونت Vazirmatn، نمودار، عکس و امضا + فایل Excel ده‌شیتی (XLSX) با فرمول و فیلتر. نسخه فایل به‌صورت خودکار در پوشه Downloads/MadanYar ذخیره می‌شود.",
+                        color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.bodySmall
                     )
                     if (state.isBusy) {
@@ -128,7 +187,7 @@ fun ReportsAndExportScreen(
                         Button(
                             onClick = {
                                 onSaveReport(currentEntity())
-                                onGeneratePdf { file -> onShareFile(file, "application/pdf", "اشتراک‌گذاری گزارش PDF معدن") }
+                                onGeneratePdf { file -> pendingDialogFile = file }
                             },
                             enabled = !state.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = OrangeAccent),
@@ -136,18 +195,12 @@ fun ReportsAndExportScreen(
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("PDF و اشتراک")
+                            Text("تولید PDF فارسی")
                         }
                         Button(
                             onClick = {
                                 onSaveReport(currentEntity())
-                                onGenerateExcel { file ->
-                                    onShareFile(
-                                        file,
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "اشتراک‌گذاری فایل Excel معدن"
-                                    )
-                                }
+                                onGenerateExcel { file -> pendingDialogFile = file }
                             },
                             enabled = !state.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
@@ -155,7 +208,7 @@ fun ReportsAndExportScreen(
                         ) {
                             Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Excel (۱۰ شیت)")
+                            Text("تولید Excel")
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,7 +220,7 @@ fun ReportsAndExportScreen(
                             enabled = !state.isBusy,
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("print_pdf_button")
                         ) {
                             Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -186,6 +239,23 @@ fun ReportsAndExportScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // === LAST GENERATED REPORT PERSISTENT CARD ===
+        val lastReport = state.lastExportedReport
+        if (lastReport != null && lastReport.file.exists()) {
+            item {
+                LastExportedReportCard(
+                    report = lastReport,
+                    persianDigits = p,
+                    onShare = { shareReport(lastReport) },
+                    onOpen = { FileHelper.openFile(context, lastReport.file, lastReport.mimeType) },
+                    onSaveToFolder = { launchSaveToFolder(lastReport) },
+                    onPrint = {
+                        PdfReportExporter.printPdfFile(context, lastReport.file, "گزارش معدن $dateKey")
+                    }
+                )
             }
         }
 
@@ -319,6 +389,18 @@ fun ReportsAndExportScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
+    readyReportDialog?.let { info ->
+        ReportReadyDialog(
+            report = info,
+            persianDigits = p,
+            onShare = { shareReport(info) },
+            onOpen = { FileHelper.openFile(context, info.file, info.mimeType) },
+            onSaveToFolder = { launchSaveToFolder(info) },
+            onPrint = { PdfReportExporter.printPdfFile(context, info.file, "گزارش معدن $dateKey") },
+            onDismiss = { readyReportDialog = null }
+        )
+    }
+
     if (showSignaturePad) {
         SignaturePadDialog(
             onSave = { bmp ->
@@ -330,4 +412,245 @@ fun ReportsAndExportScreen(
             onDismiss = { showSignaturePad = false }
         )
     }
+}
+
+@Composable
+private fun LastExportedReportCard(
+    report: ExportedReportInfo,
+    persianDigits: Boolean,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onSaveToFolder: () -> Unit,
+    onPrint: () -> Unit
+) {
+    val accent = if (report.isPdf) OrangeAccent else StatusGreen
+    val typeLabel = if (report.isPdf) "PDF" else "Excel"
+    val rawSize = FileHelper.formatFileSize(report.sizeBytes)
+    val sizeText = if (persianDigits) rawSize.toPersianDigits() else rawSize
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("last_exported_report_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.55f))
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.14f)
+                ) {
+                    Icon(
+                        imageVector = if (report.isPdf) Icons.Default.PictureAsPdf else Icons.Default.TableChart,
+                        contentDescription = typeLabel,
+                        tint = accent,
+                        modifier = Modifier.padding(10.dp).size(24.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "آخرین گزارش تولیدشده ($typeLabel)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        report.file.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        sizeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = NavyPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        "محل ذخیره: ${report.savedLocation}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Button(
+                onClick = onShare,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("share_last_report_button")
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("اشتراک‌گذاری گزارش", fontWeight = FontWeight.Bold)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onOpen,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_last_report_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("باز کردن", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onSaveToFolder,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_last_report_button")
+                ) {
+                    Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("ذخیره در پوشه", maxLines = 1)
+                }
+            }
+
+            if (report.isPdf) {
+                OutlinedButton(
+                    onClick = onPrint,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("print_last_report_button")
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("چاپ PDF")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportReadyDialog(
+    report: ExportedReportInfo,
+    persianDigits: Boolean,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onSaveToFolder: () -> Unit,
+    onPrint: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = if (report.isPdf) OrangeAccent else StatusGreen
+    val typeLabel = if (report.isPdf) "PDF فارسی" else "Excel (XLSX)"
+    val rawSize = FileHelper.formatFileSize(report.sizeBytes)
+    val sizeText = if (persianDigits) rawSize.toPersianDigits() else rawSize
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = if (report.isPdf) Icons.Default.PictureAsPdf else Icons.Default.TableChart,
+                contentDescription = typeLabel,
+                tint = accent,
+                modifier = Modifier.size(34.dp)
+            )
+        },
+        title = {
+            Text(
+                "گزارش $typeLabel آماده است",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "نام فایل: ${report.file.name}\nحجم فایل: $sizeText",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Folder,
+                            contentDescription = null,
+                            tint = NavyPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            "محل ذخیره:\n${report.savedLocation}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Button(
+                    onClick = onShare,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dialog_share_report_button")
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("اشتراک‌گذاری گزارش", fontWeight = FontWeight.Bold)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onOpen,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dialog_open_report_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("باز کردن", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onSaveToFolder,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dialog_save_report_button")
+                    ) {
+                        Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("ذخیره", maxLines = 1)
+                    }
+                }
+                if (report.isPdf) {
+                    OutlinedButton(
+                        onClick = onPrint,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("dialog_print_report_button")
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("چاپ PDF")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("بستن")
+            }
+        }
+    )
 }

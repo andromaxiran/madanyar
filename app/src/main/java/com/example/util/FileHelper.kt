@@ -96,9 +96,85 @@ object FileHelper {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, chooserTitle))
+            val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
         } catch (_: Exception) {
             Toast.makeText(context, "برنامه‌ای برای اشتراک‌گذاری یافت نشد.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openFile(context: Context, file: File, mimeType: String) {
+        try {
+            val uri = getShareUri(context, file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "باز کردن فایل").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (_: Exception) {
+            Toast.makeText(context, "برنامه‌ای برای باز کردن این نوع فایل روی گوشی یافت نشد.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun copyFileToUri(context: Context, file: File, destUri: Uri): Boolean {
+        return try {
+            context.contentResolver.openOutputStream(destUri)?.use { out ->
+                file.inputStream().use { input ->
+                    input.copyTo(out)
+                }
+            } ?: return false
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Saves a visible copy into Downloads/MadanYar/ on Android 10+ (zero permissions required).
+     * Returns a human-readable saved path, or null if falling back to in-app storage/SAF.
+     */
+    fun saveCopyToDownloads(context: Context, file: File, mimeType: String): String? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            return null
+        }
+        return try {
+            val resolver = context.contentResolver
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, file.name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/MadanYar")
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val collection = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val uri = resolver.insert(collection, values) ?: return null
+            resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            } ?: run {
+                resolver.delete(uri, null, null)
+                return null
+            }
+            values.clear()
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            "Downloads/MadanYar/${file.name}"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun formatFileSize(bytes: Long): String {
+        val kb = bytes / 1024.0
+        return if (kb >= 1024.0) {
+            String.format(Locale.US, "%.1f MB", kb / 1024.0)
+        } else {
+            String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
         }
     }
 

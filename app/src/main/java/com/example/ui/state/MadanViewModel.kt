@@ -23,6 +23,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+data class ExportedReportInfo(
+    val file: File,
+    val mimeType: String,
+    val isPdf: Boolean,
+    val savedLocation: String,
+    val sizeBytes: Long
+)
+
 data class MadanUiState(
     val selectedDate: JalaliDate = PersianCalendar.today(),
     val preferences: AppPreferences = AppPreferences(),
@@ -42,7 +50,8 @@ data class MadanUiState(
     val isAppUnlocked: Boolean = true,
     val isBlastingSessionUnlocked: Boolean = false,
     val isBusy: Boolean = false,
-    val lastGeneratedFile: File? = null
+    val lastGeneratedFile: File? = null,
+    val lastExportedReport: ExportedReportInfo? = null
 ) {
     val activeMine: MineEntity?
         get() = mines.firstOrNull { it.id == preferences.activeMineId } ?: mines.firstOrNull()
@@ -73,7 +82,7 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
     private val _isAppUnlocked = MutableStateFlow(true)
     private val _isBlastingUnlocked = MutableStateFlow(false)
     private val _isBusy = MutableStateFlow(false)
-    private val _lastFile = MutableStateFlow<File?>(null)
+    private val _lastExportedReport = MutableStateFlow<ExportedReportInfo?>(null)
     private var initialLockChecked = false
 
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -112,9 +121,9 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
         _isAppUnlocked,
         _isBlastingUnlocked,
         _isBusy,
-        _lastFile
-    ) { date, appUn, blastUn, busy, file ->
-        SessionBundle(date, appUn, blastUn, busy, file)
+        _lastExportedReport
+    ) { date, appUn, blastUn, busy, reportInfo ->
+        SessionBundle(date, appUn, blastUn, busy, reportInfo)
     }
 
     val uiState: StateFlow<MadanUiState> = combine(baseData, opsData, peopleData, sessionData) { b, o, p, s ->
@@ -137,7 +146,8 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
             isAppUnlocked = s.appUnlocked,
             isBlastingSessionUnlocked = s.blastingUnlocked,
             isBusy = s.busy,
-            lastGeneratedFile = s.lastFile
+            lastGeneratedFile = s.lastReport?.file,
+            lastExportedReport = s.lastReport
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MadanUiState())
 
@@ -479,19 +489,33 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
         }
         _isBusy.value = true
         try {
-            val file = withContext(Dispatchers.IO) {
+            val mimeType = "application/pdf"
+            val result = withContext(Dispatchers.IO) {
+                val ctx = getApplication<Application>()
                 val snap = repo.getSnapshot()
-                PdfReportExporter.generateDailyReportPdf(
-                    context = getApplication(),
+                val file = PdfReportExporter.generateDailyReportPdf(
+                    context = ctx,
                     snapshot = snap,
                     mineId = state.activeMineId,
                     dateJalali = state.dateKey,
                     includeSensitiveBlasting = state.canViewSensitiveBlasting
                 )
+                val downloadsPath = FileHelper.saveCopyToDownloads(ctx, file, mimeType)
+                val location = downloadsPath ?: "حافظه داخلی برنامه (exports/${file.name})"
+                ExportedReportInfo(
+                    file = file,
+                    mimeType = mimeType,
+                    isPdf = true,
+                    savedLocation = location,
+                    sizeBytes = file.length()
+                ) to (downloadsPath != null)
             }
-            _lastFile.value = file
-            toast("فایل PDF فارسی با موفقیت تولید شد.")
-            onReady(file)
+            _lastExportedReport.value = result.first
+            toast(
+                if (result.second) "گزارش PDF در پوشه Downloads/MadanYar ذخیره شد."
+                else "گزارش PDF آماده اشتراک‌گذاری و ذخیره است."
+            )
+            onReady(result.first.file)
         } catch (e: Exception) {
             toast("خطا در تولید PDF: ${e.message}")
         } finally {
@@ -507,19 +531,33 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
         }
         _isBusy.value = true
         try {
-            val file = withContext(Dispatchers.IO) {
+            val mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            val result = withContext(Dispatchers.IO) {
+                val ctx = getApplication<Application>()
                 val snap = repo.getSnapshot()
-                XlsxExporter.exportMineWorkbook(
-                    context = getApplication(),
+                val file = XlsxExporter.exportMineWorkbook(
+                    context = ctx,
                     snapshot = snap,
                     mineId = state.activeMineId,
                     dateJalali = state.dateKey,
                     includeSensitiveBlasting = state.canViewSensitiveBlasting
                 )
+                val downloadsPath = FileHelper.saveCopyToDownloads(ctx, file, mimeType)
+                val location = downloadsPath ?: "حافظه داخلی برنامه (exports/${file.name})"
+                ExportedReportInfo(
+                    file = file,
+                    mimeType = mimeType,
+                    isPdf = false,
+                    savedLocation = location,
+                    sizeBytes = file.length()
+                ) to (downloadsPath != null)
             }
-            _lastFile.value = file
-            toast("فایل Excel ده‌شیتی (XLSX) با موفقیت تولید شد.")
-            onReady(file)
+            _lastExportedReport.value = result.first
+            toast(
+                if (result.second) "فایل Excel در پوشه Downloads/MadanYar ذخیره شد."
+                else "فایل Excel آماده اشتراک‌گذاری و ذخیره است."
+            )
+            onReady(result.first.file)
         } catch (e: Exception) {
             toast("خطا در تولید Excel: ${e.message}")
         } finally {
@@ -536,10 +574,16 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
         }
         _isBusy.value = true
         try {
-            val file = withContext(Dispatchers.IO) {
-                BackupExporter.exportCoordinatesCsv(getApplication(), pts, state.activeMine?.name ?: "Mine")
+            val (file, savedInDownloads) = withContext(Dispatchers.IO) {
+                val ctx = getApplication<Application>()
+                val f = BackupExporter.exportCoordinatesCsv(ctx, pts, state.activeMine?.name ?: "Mine")
+                val dl = FileHelper.saveCopyToDownloads(ctx, f, "text/csv")
+                f to (dl != null)
             }
-            toast("فایل CSV مختصات آماده اشتراک‌گذاری است.")
+            toast(
+                if (savedInDownloads) "فایل CSV در Downloads/MadanYar ذخیره شد."
+                else "فایل CSV مختصات آماده اشتراک‌گذاری است."
+            )
             onReady(file)
         } catch (e: Exception) {
             toast("خطا در خروجی مختصات: ${e.message}")
@@ -551,12 +595,18 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
     fun exportBackupJson(onReady: (File) -> Unit) = viewModelScope.launch {
         _isBusy.value = true
         try {
-            val file = withContext(Dispatchers.IO) {
+            val (file, savedInDownloads) = withContext(Dispatchers.IO) {
+                val ctx = getApplication<Application>()
                 val snap = repo.getSnapshot()
-                BackupExporter.exportJsonBackup(getApplication(), snap)
+                val f = BackupExporter.exportJsonBackup(ctx, snap)
+                val dl = FileHelper.saveCopyToDownloads(ctx, f, "application/json")
+                f to (dl != null)
             }
             settings.setLastBackupAt(System.currentTimeMillis())
-            toast("فایل پشتیبان JSON با موفقیت ایجاد شد.")
+            toast(
+                if (savedInDownloads) "فایل پشتیبان JSON در Downloads/MadanYar ذخیره شد."
+                else "فایل پشتیبان JSON با موفقیت ایجاد شد."
+            )
             onReady(file)
         } catch (e: Exception) {
             toast("خطا در پشتیبان‌گیری: ${e.message}")
@@ -615,6 +665,6 @@ class MadanViewModel(application: Application) : AndroidViewModel(application) {
         val appUnlocked: Boolean,
         val blastingUnlocked: Boolean,
         val busy: Boolean,
-        val lastFile: File?
+        val lastReport: ExportedReportInfo?
     )
 }
